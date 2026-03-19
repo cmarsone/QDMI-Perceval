@@ -20,15 +20,14 @@ requires = ["scikit-build-core>=0.11.6"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "my-qdmi"
+name = "qdmi-perceval"
 version = "0.1.0"
 requires-python = ">=3.10"
 
-description = "Implementation of a MY QDMI device"
+description = "Implementation of a QDMI Perceval device"
 readme = "README.md"
 authors = [
-  { name = "John Doe", email = "john.doe@example.com" },
-  { name = "Jane Smith", email = "jane.smith@example.com" }
+  { name = "quandela", email = "dev@quandela.com" }
 ]
 
 license = "Apache-2.0 WITH LLVM-exception"
@@ -45,12 +44,11 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/my-org/my-qdmi"
-Issues = "https://github.com/my-org/my-qdmi/issues"
-Discussions = "https://github.com/my-org/my-qdmi/discussions"
+Homepage = "https://github.com/Quandela/QDMI-Perceval"
+Issues = "https://github.com/Quandela/QDMI-Perceval/issues"
 
 [project.scripts]
-my-qdmi = "my.qdmi.__main__:main"
+qdmi-perceval = "perceval.qdmi.__main__:main"
 
 [dependency-groups]
 test = [
@@ -72,14 +70,14 @@ minimum-version = "build-system.requires"
 cmake.version = "CMakeLists.txt"
 ninja.make-fallback = true
 build-dir = "build/{wheel_tag}/{build_type}"
-build.targets = ["my-qdmi-device"]
+build.targets = ["qdmi-perceval"]
 wheel.py-api = "py310"
 wheel.expand-macos-universal-tags = true
-wheel.packages = ["python/my"]
-wheel.install-dir = "my/qdmi/data"
-install.components = ["my-qdmi-device_Runtime", "my-qdmi-device_Development"]
+wheel.packages = ["python/perceval"]
+wheel.install-dir = "perceval/qdmi/data"
+install.components = ["qdmi-perceval_Runtime", "qdmi-perceval_Development"]
 
-sdist.include = ["python/my/qdmi/_version.py"]
+sdist.include = ["python/perceval/qdmi/_version.py"]
 sdist.exclude = [
   "**/docs",
   "**/test",
@@ -88,11 +86,11 @@ sdist.exclude = [
 ]
 
 [tool.scikit-build.cmake.define]
-BUILD_MY_QDMI_DOCS = "OFF"
-BUILD_MY_QDMI_TESTS = "OFF"
+BUILD_QDMI_PERCEVAL_DOCS = "OFF"
+BUILD_QDMI_PERCEVAL_TESTS = "OFF"
 
 [[tool.scikit-build.generate]]
-path = "my/qdmi/_version.py"
+path = "perceval/qdmi/_version.py"
 template = '''
 version = "${version}"
 '''
@@ -113,7 +111,7 @@ testpaths = ["test/python"]
 
 
 [tool.coverage]
-run.source = ["my.qdmi"]
+run.source = ["perceval.qdmi"]
 run.disable_warnings = [
   "no-sysmon",
 ]
@@ -129,7 +127,7 @@ report.exclude_also = [
 
 [tool.ruff]
 line-length = 120
-namespace-packages = ["my"]
+namespace-packages = ["perceval"]
 preview = true
 fix = true
 unsafe-fixes = true
@@ -151,7 +149,7 @@ ignore = [
 future-annotations = true
 
 [tool.ruff.lint.isort]
-known-first-party = ["my.qdmi"]
+known-first-party = ["perceval.qdmi"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

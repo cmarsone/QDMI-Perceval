@@ -28,18 +28,20 @@ generate_device_defs_executable(${QDMI_PREFIX} TARGET ${QDMI_TARGET_NAME})
 set(QDMI_TEST_TARGET_NAME "${QDMI_TARGET_NAME}-test")
 
 # create an executable in which the tests will be stored
-add_executable(${QDMI_TEST_TARGET_NAME} test_my_device.cpp)
+add_executable(${QDMI_TEST_TARGET_NAME} test_perceval_device.cpp)
 
 # link the Google test infrastructure to the test executable.
 target_link_libraries(
   ${QDMI_TEST_TARGET_NAME}
   PRIVATE GTest::gtest_main qdmi::qdmi ${QDMI_TARGET_NAME}
           qdmi::qdmi_project_warnings)
+target_include_directories(${QDMI_TEST_TARGET_NAME}
+                           PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
 # set c++ standard
 target_compile_features(${QDMI_TEST_TARGET_NAME} PRIVATE cxx_std_20)
 
-add_dependencies(${QDMI_TEST_TARGET_NAME} qdmi_test_my_device_defs)
+add_dependencies(${QDMI_TEST_TARGET_NAME} qdmi_test_pcvl_device_defs)
 
 if(WIN32)
   # On Windows, copy the DLL to the test executable directory

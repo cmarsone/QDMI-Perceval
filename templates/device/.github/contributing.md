@@ -147,14 +147,14 @@ This project uses CMake as the main build system.
 First, configure the project:
 
 ```console
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_MY_QDMI_TESTS=ON
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_PCVL_QDMI_TESTS=ON
 ```
 
 This configures a release build and enables tests.
 You can also add:
 
 - `-DENABLE_COVERAGE=ON` to enable coverage support,
-- `-DBUILD_MY_QDMI_DOCS=ON` to enable documentation targets.
+- `-DBUILD_PCVL_QDMI_DOCS=ON` to enable documentation targets.
 
 Then build the project:
 
@@ -196,10 +196,10 @@ For practical guidance, see the Doxygen manual at
 ### Working on the Documentation {#working-on-documentation}
 
 Documentation is written in Markdown and built with Doxygen.
-After configuring with `-DBUILD_MY_QDMI_DOCS=ON`, build the docs with:
+After configuring with `-DBUILD_PCVL_QDMI_DOCS=ON`, build the docs with:
 
 ```console
-cmake --build build --target my_qdmi_device_docs
+cmake --build build --target qdmi_perceval_docs
 ```
 
 The generated site is available at `build/docs/html/index.html`.

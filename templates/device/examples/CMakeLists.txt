@@ -15,18 +15,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# A CMake config file for the library, to be used by external projects
-
-@PACKAGE_INIT@
-
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
-
-if(TARGET my-qdmi-device)
-  return()
-endif()
-
-include("${CMAKE_CURRENT_LIST_DIR}/my-qdmi-device-targets.cmake")
-
-if(NOT my-qdmi-device_FIND_QUIETLY)
-  message(STATUS "Found MY QDMI Device version ${my-qdmi-device_VERSION}")
-endif()
+add_executable(qdmi-perceval-job-example submit_job.cpp)
+target_link_libraries(qdmi-perceval-job-example PRIVATE ${QDMI_TARGET_NAME}
+                                                        qdmi::qdmi_project_warnings)
+target_compile_features(qdmi-perceval-job-example PRIVATE cxx_std_20)
+target_include_directories(qdmi-perceval-job-example
+                           PRIVATE ${PROJECT_SOURCE_DIR}/src)

@@ -18,10 +18,10 @@
 cmake_minimum_required(VERSION 3.24...4.2)
 
 project(
-  my-qdmi-device
+  qdmi-perceval
   LANGUAGES C CXX
   VERSION 0.1.0
-  DESCRIPTION "MY QDMI Device Implementation")
+  DESCRIPTION "QDMI Perceval device implementation")
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE
@@ -31,11 +31,12 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
                                                "MinSizeRel" "RelWithDebInfo")
 endif()
 
-option(USE_INSTALLED_MY_QDMI_DEVICE
-       "Use an installed version of the MY QDMI Device to build tests" OFF)
+option(USE_INSTALLED_QDMI_PERCEVAL
+       "Use an installed version of the QDMI Perceval device to build tests"
+       OFF)
 
-if(USE_INSTALLED_MY_QDMI_DEVICE)
-  find_package(my-qdmi-device REQUIRED ${PROJECT_VERSION})
+if(USE_INSTALLED_QDMI_PERCEVAL)
+  find_package(qdmi-perceval REQUIRED ${PROJECT_VERSION})
 endif()
 
 # Generate compile_commands.json to make it easier to work with clang based
@@ -48,30 +49,38 @@ set(CMAKE_VERIFY_INTERFACE_HEADER_SETS
     ON
     CACHE BOOL "Verify interface header sets" FORCE)
 
-set(QDMI_PREFIX "MY")
+set(QDMI_PREFIX "PCVL")
 
-option(BUILD_MY_QDMI_TESTS "Build tests for the MY QDMI device"
+option(BUILD_QDMI_PERCEVAL_TESTS "Build tests for the QDMI Perceval device"
        ${PROJECT_IS_TOP_LEVEL})
-option(BUILD_MY_QDMI_DOCS "Build documentation for the MY QDMI device" OFF)
+option(BUILD_QDMI_PERCEVAL_DOCS "Build documentation for the QDMI Perceval device"
+       OFF)
+option(BUILD_QDMI_PERCEVAL_EXAMPLES
+       "Build example programs for the QDMI Perceval device"
+       ${PROJECT_IS_TOP_LEVEL})
 
 # Manage external dependencies
 include(cmake/ExternalDependencies.cmake)
 
 # Set target name
-set(QDMI_TARGET_NAME "my-qdmi-device")
+set(QDMI_TARGET_NAME "qdmi-perceval")
 
 # Add the main library code
-if(NOT USE_INSTALLED_MY_QDMI_DEVICE)
+if(NOT USE_INSTALLED_QDMI_PERCEVAL)
   add_subdirectory(src)
 endif()
 
 # Add the documentation
-if(BUILD_MY_QDMI_DOCS)
+if(BUILD_QDMI_PERCEVAL_DOCS)
   add_subdirectory(docs)
 endif()
 
+if(BUILD_QDMI_PERCEVAL_EXAMPLES)
+  add_subdirectory(examples)
+endif()
+
 # Add the tests
-if(BUILD_MY_QDMI_TESTS)
+if(BUILD_QDMI_PERCEVAL_TESTS)
   enable_testing()
   include(GoogleTest)
   add_subdirectory(test)

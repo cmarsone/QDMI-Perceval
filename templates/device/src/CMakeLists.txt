@@ -17,6 +17,8 @@
 
 include(GNUInstallDirs)
 
+find_package(CURL REQUIRED)
+
 # Generate QDMI headers with the specified prefix
 generate_prefixed_qdmi_headers(${QDMI_PREFIX})
 
@@ -63,7 +65,8 @@ target_sources(
          FILES
          ${PUBLIC_HEADER_FILES})
 
-target_link_libraries(${QDMI_TARGET_NAME} PRIVATE qdmi::qdmi_project_warnings)
+target_link_libraries(${QDMI_TARGET_NAME} PRIVATE CURL::libcurl
+                                                  qdmi::qdmi_project_warnings)
 
 option(ENABLE_COVERAGE "Enable coverage reporting" OFF)
 if(ENABLE_COVERAGE)

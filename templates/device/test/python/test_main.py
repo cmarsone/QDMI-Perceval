@@ -15,13 +15,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-"""Tests for the Python distribution of the MY QDMI device library."""
+"""Tests for the Python distribution of the QDMI Perceval device library."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from my.qdmi import MY_QDMI_CMAKE_DIR, MY_QDMI_INCLUDE_DIR, MY_QDMI_LIBRARY_PATH, __version__
+from perceval.qdmi import PCVL_QDMI_CMAKE_DIR, PCVL_QDMI_INCLUDE_DIR, PCVL_QDMI_LIBRARY_PATH, __version__
 
 if TYPE_CHECKING:
     from pytest_console_scripts import ScriptRunner
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 def test_cli_help(script_runner: ScriptRunner) -> None:
     """Test CLI with --help."""
-    result = script_runner.run(["my-qdmi", "--help"])
+    result = script_runner.run(["qdmi-perceval", "--help"])
     assert result.success
     assert "Command line interface" in result.stdout
     assert "--include_dir" in result.stdout
@@ -37,27 +37,27 @@ def test_cli_help(script_runner: ScriptRunner) -> None:
 
 def test_cli_version(script_runner: ScriptRunner) -> None:
     """Test CLI with --version."""
-    result = script_runner.run(["my-qdmi", "--version"])
+    result = script_runner.run(["qdmi-perceval", "--version"])
     assert result.success
     assert __version__ in result.stdout
 
 
 def test_cli_include_dir(script_runner: ScriptRunner) -> None:
     """Test CLI with --include_dir."""
-    result = script_runner.run(["my-qdmi", "--include_dir"])
+    result = script_runner.run(["qdmi-perceval", "--include_dir"])
     assert result.success
-    assert str(MY_QDMI_INCLUDE_DIR) in result.stdout
+    assert str(PCVL_QDMI_INCLUDE_DIR) in result.stdout
 
 
 def test_cli_cmake_dir(script_runner: ScriptRunner) -> None:
     """Test CLI with --cmake_dir."""
-    result = script_runner.run(["my-qdmi", "--cmake_dir"])
+    result = script_runner.run(["qdmi-perceval", "--cmake_dir"])
     assert result.success
-    assert str(MY_QDMI_CMAKE_DIR) in result.stdout
+    assert str(PCVL_QDMI_CMAKE_DIR) in result.stdout
 
 
 def test_cli_lib_path(script_runner: ScriptRunner) -> None:
     """Test CLI with --lib_path."""
-    result = script_runner.run(["my-qdmi", "--lib_path"])
+    result = script_runner.run(["qdmi-perceval", "--lib_path"])
     assert result.success
-    assert str(MY_QDMI_LIBRARY_PATH) in result.stdout
+    assert str(PCVL_QDMI_LIBRARY_PATH) in result.stdout

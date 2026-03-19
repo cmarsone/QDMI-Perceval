@@ -44,7 +44,7 @@ else()
     STATUS "[qdmi][template] QDMI will be included via FetchContent - done")
 endif()
 
-if(BUILD_MY_QDMI_TESTS)
+if(BUILD_QDMI_PERCEVAL_TESTS)
   set(gtest_force_shared_crt
       ON
       CACHE BOOL "" FORCE)
@@ -59,7 +59,7 @@ if(BUILD_MY_QDMI_TESTS)
   list(APPEND FETCH_PACKAGES googletest)
 endif()
 
-if(BUILD_MY_QDMI_DOCS)
+if(BUILD_QDMI_PERCEVAL_DOCS)
   set(CMAKE_POLICY_DEFAULT_CMP0116
       NEW
       CACHE STRING

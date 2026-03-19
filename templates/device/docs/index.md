@@ -1,4 +1,4 @@
-# MY QDMI Device {#mainpage}
+# QDMI Perceval Device {#mainpage}
 
 <!-- IMPORTANT: Keep the line above as the first line and do not remove the label above. -->
 

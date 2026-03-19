@@ -162,10 +162,13 @@ endif()
 
 # add templates
 if(BUILD_QDMI_TEMPLATES OR BUILD_QDMI_TESTS)
+  set(BUILD_QDMI_PERCEVAL_EXAMPLES
+      ${BUILD_QDMI_EXAMPLES}
+      CACHE BOOL "Build examples for qdmi-perceval" FORCE)
   # if testing is enabled, also enable building the tests in the templates
-  set(BUILD_MY_QDMI_TESTS
+  set(BUILD_QDMI_PERCEVAL_TESTS
       ${BUILD_QDMI_TESTS}
-      CACHE BOOL "Build tests for my-qdmi-device" FORCE)
+      CACHE BOOL "Build tests for qdmi-perceval" FORCE)
   add_subdirectory(templates)
 endif()
 

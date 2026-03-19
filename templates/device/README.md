@@ -7,7 +7,7 @@
   </a>
 </p>
 
-# MY QDMI Device
+# QDMI Perceval Device
 
 <!-- [DOXYGEN MAIN] -->
 
@@ -23,8 +23,8 @@ is available in the `docs/` directory and can be built using [Doxygen](https://d
 You can build the documentation by running:
 
 ```console
-$ cmake -S . -B build -DBUILD_MY_QDMI_DOCS=ON
-$ cmake --build build --target my_qdmi_device_docs
+$ cmake -S . -B build -DBUILD_PCVL_QDMI_DOCS=ON
+$ cmake --build build --target qdmi_perceval_docs
 ```
 
 The documentation will be generated in the `build/docs/` directory. You can view the HTML documentation by opening the `index.html` file in a web browser.

@@ -23,7 +23,7 @@ set(DOXYGEN_CONFIG_FILE_IN ${CMAKE_CURRENT_SOURCE_DIR}/Doxyfile.in)
 # Set the input directories for doxygen, i.e., all files that contain source
 # code with documentation.
 set(DOXYGEN_INPUT_DIRS ${PROJECT_SOURCE_DIR}/include
-                       ${PROJECT_BINARY_DIR}/src/include/my_qdmi)
+                       ${PROJECT_BINARY_DIR}/src/include/pcvl_qdmi)
 
 # This variable is only needed to setup the dependency tracking of CMake
 # correctly and is not passed to Doxygen. Whenever such a file is modified,
@@ -31,7 +31,7 @@ set(DOXYGEN_INPUT_DIRS ${PROJECT_SOURCE_DIR}/include
 # the cached result when the target `docs` is built.
 
 file(GLOB_RECURSE DOXYGEN_INPUT_FILES ${PROJECT_SOURCE_DIR}/include/*.hpp
-     ${PROJECT_BINARY_DIR}/src/include/my_qdmi/device.h
+     ${PROJECT_BINARY_DIR}/src/include/pcvl_qdmi/device.h
      ${CMAKE_CURRENT_SOURCE_DIR}/*.md ${PROJECT_SOURCE_DIR}/.github/*.md)
 # After the variable above is correctly initialized, we can add the additional
 # files that are not source code but still part of the documentation. IMPORTANT:
@@ -100,5 +100,5 @@ add_custom_command(
   VERBATIM)
 
 # Create a custom target
-add_custom_target(my_qdmi_device_docs ALL
+add_custom_target(qdmi_perceval_docs ALL
                   DEPENDS ${DOXYGEN_OUTPUT_DIR}/html/index.html)

@@ -146,10 +146,11 @@ TEST_F(QDMIImplementationTest, JobSetParameterImplemented) {
           "job_name": "Test create job",
           "max_duration": 1,
           "payload": {
-            "key": "value"
+            "command": "sample_count",
+            "max_shots": 1000
           },
           "pcvl_version": "1.0.0",
-          "platform_id": "dce3778c-9974-437f-98d5-b6389dc907cb",
+          "platform_id": "e576e49c-7b1a-470b-9613-e04e406b40f6",
           "process_id": "process id"
         })";
 
@@ -180,10 +181,11 @@ TEST_F(QDMIImplementationTest, JobSubmitImplemented) {
           "job_name": "Test create job",
           "max_duration": 1,
           "payload": {
-            "key": "value"
+            "command": "sample_count",
+            "max_shots": 1000
           },
           "pcvl_version": "1.0.0",
-          "platform_id": "dce3778c-9974-437f-98d5-b6389dc907cb",
+          "platform_id": "e576e49c-7b1a-470b-9613-e04e406b40f6",
           "process_id": "process id"
         })";
 
@@ -196,7 +198,7 @@ TEST_F(QDMIImplementationTest, JobSubmitImplemented) {
           job_payload.c_str()),
       QDMI_SUCCESS);
 
-  ASSERT_NE(PCVL_QDMI_device_job_submit(job), QDMI_ERROR_NOTIMPLEMENTED);
+  ASSERT_QDMI_STATUS_EQ(PCVL_QDMI_device_job_submit(job), QDMI_SUCCESS);
   PCVL_QDMI_device_job_free(job);
 }
 

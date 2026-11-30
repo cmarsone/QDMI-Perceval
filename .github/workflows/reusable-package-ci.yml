@@ -119,7 +119,7 @@ jobs:
           CIBW_ARCHS: ${{ matrix.arch }}
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_34
           CIBW_BEFORE_ALL_LINUX: dnf install -y libcurl-devel zlib-devel
-          CIBW_BEFORE_BUILD_LINUX: python -m pip install wheel==0.48.0
+          CIBW_BEFORE_BUILD_LINUX: python -m pip install wheel==0.48.0 auditwheel==6.6.0
           CIBW_ENVIRONMENT_PASS_LINUX: CMAKE_ARGS
           CIBW_ENVIRONMENT: PCVL_RUN_CLOUD_TEST=0 CMAKE_ARGS="$CMAKE_ARGS"
           CIBW_ENVIRONMENT_LINUX: >-
@@ -128,8 +128,9 @@ jobs:
           CIBW_ENVIRONMENT_MACOS: PCVL_RUN_CLOUD_TEST=0 MACOSX_DEPLOYMENT_TARGET=11.0 SDKROOT="$SDKROOT" CMAKE_ARGS="$CMAKE_ARGS"
           # The helper is a CI tool outside the deleted checkout, reached via
           # cibuildwheel's documented /host mount. It collects the actual RPM
-          # DSO closure's %license files, updates metadata/RECORD with wheel pack,
-          # and only then invokes auditwheel. Missing notices fail the build.
+          # selected policy's vendored DSO notices, updates metadata/RECORD with
+          # wheel pack, then invokes repair with that exact policy. Missing
+          # notices for distributed libraries fail the build.
           CIBW_CONTAINER_ENGINE: "docker; disable_host_mount: false"
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: >-
             python "/host${{ runner.temp }}/package-ci/checks/collect_wheel_licenses.py" "{wheel}" "{dest_dir}"

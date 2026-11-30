@@ -17,10 +17,10 @@
 
 """Collect RPM DSO notices before auditwheel copies dependencies into a wheel.
 
-Used only by Linux packaging CI. This deliberately records the complete resolved
-DSO closure, including notices for policy-exempt system libraries. Missing RPM
-ownership or license text fails the build instead of silently omitting notices.
-The resulting attribution inventory is not a replacement for a licensing review.
+Used only by Linux packaging CI with the pinned auditwheel version. Record the
+external dependency closure that the selected manylinux policy will actually
+vendor. Policy-provided system libraries are not redistributed by this wheel.
+Missing RPM ownership or notices for a vendored library fail the build.
 """
 
 from __future__ import annotations
@@ -42,30 +42,35 @@ def output(*arguments: str) -> str:
     return subprocess.run(arguments, check=True, text=True, capture_output=True).stdout
 
 
-def resolved_dependencies(unpacked: Path) -> list[Path]:
-    """Resolve the transitive DSO dependencies of every ELF in the raw wheel."""
-    libraries: set[Path] = set()
-    found_elf = False
-    for candidate in unpacked.rglob("*"):
-        if not candidate.is_file():
-            continue
-        with candidate.open("rb") as stream:
-            if stream.read(4) != b"\x7fELF":
-                continue
-        found_elf = True
-        for line in output("ldd", str(candidate)).splitlines():
-            if "not found" in line:
-                raise RuntimeError("An ELF dependency cannot be resolved")
-            # ldd includes transitive dependencies. Ignore synthetic linux-vdso.
-            resolved = line.split("=>", 1)[-1].strip().split()
-            if resolved and resolved[0].startswith("/"):
-                library = Path(resolved[0]).resolve(strict=True)
-                if not library.is_file():
-                    raise RuntimeError("A resolved ELF dependency is not a file")
-                libraries.add(library)
-    if not found_elf or not libraries:
-        raise RuntimeError("Expected a native wheel with resolved ELF dependencies")
-    return sorted(libraries)
+def vendored_dependencies(wheel: Path, policy_base: str) -> tuple[list[Path], str]:
+    """Use auditwheel's selected policy to identify the exact grafted closure."""
+    # This API is internal to auditwheel. The Linux CI pins 6.6.0, and repair
+    # below uses the same explicit policy with no automatic policy upgrade.
+    from auditwheel.libc import Libc
+    from auditwheel.wheel_abi import analyze_wheel_abi
+    from auditwheel.wheeltools import get_wheel_architecture
+
+    architecture = get_wheel_architecture(wheel.name)
+    analysis = analyze_wheel_abi(
+        Libc.GLIBC,
+        architecture,
+        wheel,
+        frozenset(),
+        disable_isa_ext_check=False,
+        allow_graft=True,
+        requested_policy_base_name=policy_base,
+    )
+    policy_name = f"{policy_base}_{analysis.policies.architecture.value}"
+    policy = analysis.policies.get_policy_by_name(policy_name)
+    libraries = analysis.external_refs[policy.name].libs
+    if any(path is None for path in libraries.values()):
+        raise RuntimeError(
+            "An external library required by the selected policy cannot be resolved"
+        )
+    paths = sorted({Path(path).resolve(strict=True) for path in libraries.values()})
+    if any(not path.is_file() for path in paths):
+        raise RuntimeError("A required external library is not a file")
+    return paths, policy.name
 
 
 def rpm_notices(libraries: list[Path]) -> tuple[dict, dict]:
@@ -79,15 +84,22 @@ def rpm_notices(libraries: list[Path]) -> tuple[dict, dict]:
         owners[str(library)] = sorted(set(packages))
         names.update(packages)
     packages = {}
-    query = "%{NAME}\n%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n%{SOURCERPM}\n%{LICENSE}\n"
+    query = (
+        "%{NAME}\n%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n%{SOURCERPM}\n%{LICENSE}\n"
+    )
     for name in sorted(names):
         identity = output("rpm", "-q", "--qf", query, name).splitlines()
         if len(identity) != 4 or not identity[3].strip():
             raise RuntimeError("Incomplete RPM identity or license metadata")
         files = sorted(
-            {Path(path) for path in output("rpm", "-q", "--licensefiles", name).splitlines()}
+            {
+                Path(path)
+                for path in output("rpm", "-q", "--licensefiles", name).splitlines()
+            }
         )
-        if not files or any(not path.is_absolute() or not path.is_file() for path in files):
+        if not files or any(
+            not path.is_absolute() or not path.is_file() for path in files
+        ):
             raise RuntimeError(f"RPM license text is missing for {name}")
         packages[name] = {
             "identity": {
@@ -101,7 +113,7 @@ def rpm_notices(libraries: list[Path]) -> tuple[dict, dict]:
     return packages, owners
 
 
-def add_notices(unpacked: Path, packages: dict, owners: dict) -> None:
+def add_notices(unpacked: Path, packages: dict, owners: dict, policy_name: str) -> None:
     """Copy notices and update wheel metadata; wheel pack regenerates RECORD."""
     infos = list(unpacked.glob("*.dist-info"))
     if len(infos) != 1:
@@ -109,7 +121,8 @@ def add_notices(unpacked: Path, packages: dict, owners: dict) -> None:
     info = infos[0]
     license_root = info / "licenses"
     inventory = {
-        "scope": "resolved ELF dependency closure before auditwheel repair",
+        "scope": "external libraries vendored by the selected auditwheel policy",
+        "policy": policy_name,
         "libraries": owners,
         "packages": [],
     }
@@ -138,9 +151,13 @@ def add_notices(unpacked: Path, packages: dict, owners: dict) -> None:
         inventory["packages"].append(entry)
     manifest = license_root / "rpm" / "manifest.json"
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text(json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    manifest.write_text(
+        json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     metadata_path = info / "METADATA"
-    metadata = email.parser.BytesParser(policy=email.policy.compat32).parsebytes(metadata_path.read_bytes())
+    metadata = email.parser.BytesParser(policy=email.policy.compat32).parsebytes(
+        metadata_path.read_bytes()
+    )
     existing = set(metadata.get_all("License-File", []))
     for relative in sorted(set(new_headers) - existing):
         metadata["License-File"] = relative
@@ -157,29 +174,62 @@ def enrich_and_repair(wheel: Path, destination: Path) -> None:
         work = Path(temporary)
         unpacked_parent = work / "unpacked"
         subprocess.run(
-            [sys.executable, "-m", "wheel", "unpack", "--dest", str(unpacked_parent), str(wheel)],
+            [
+                sys.executable,
+                "-m",
+                "wheel",
+                "unpack",
+                "--dest",
+                str(unpacked_parent),
+                str(wheel),
+            ],
             check=True,
         )
         roots = list(unpacked_parent.iterdir())
         if len(roots) != 1:
             raise RuntimeError("Expected one unpacked wheel")
         unpacked = roots[0]
-        packages, owners = rpm_notices(resolved_dependencies(unpacked))
-        add_notices(unpacked, packages, owners)
+        libraries, policy_name = vendored_dependencies(wheel, "manylinux_2_34")
+        packages, owners = rpm_notices(libraries)
+        add_notices(unpacked, packages, owners, policy_name)
         staged = work / "staged"
         staged.mkdir()
         subprocess.run(
-            [sys.executable, "-m", "wheel", "pack", "--dest-dir", str(staged), str(unpacked)],
+            [
+                sys.executable,
+                "-m",
+                "wheel",
+                "pack",
+                "--dest-dir",
+                str(staged),
+                str(unpacked),
+            ],
             check=True,
         )
         wheels = list(staged.glob("*.whl"))
         if len(wheels) != 1:
             raise RuntimeError("Expected one repacked wheel")
         destination.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["auditwheel", "repair", "--wheel-dir", str(destination), str(wheels[0])], check=True)
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "auditwheel",
+                "repair",
+                "--plat",
+                policy_name,
+                "--only-plat",
+                "--wheel-dir",
+                str(destination),
+                str(wheels[0]),
+            ],
+            check=True,
+        )
 
 
 if __name__ == "__main__":
     if sys.platform != "linux" or len(sys.argv) != 3:
         raise SystemExit("Usage on Linux: collect_wheel_licenses.py WHEEL DESTINATION")
-    enrich_and_repair(Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]).resolve())
+    enrich_and_repair(
+        Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]).resolve()
+    )

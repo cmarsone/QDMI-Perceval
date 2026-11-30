@@ -57,6 +57,8 @@ clients compiled against a different minor or major version.
 
 - Resolve shared QDMI Client API references in Device-only Doxygen input using immutable upstream
   source links, preserving installed headers, and fail documentation builds on warnings.
+- Avoid GCC's optimized-build false positive in the submission example's file reader and collect
+  Linux wheel notices only for libraries actually bundled under the effective auditwheel policy.
 - Select the Linux runtime CA bundle from an explicit `SSL_CERT_FILE` or system trust paths,
   avoiding RPM curl's build-machine certificate path in portable wheels while preserving TLS
   verification. Add offline protocol-version and trust-store regression tests.

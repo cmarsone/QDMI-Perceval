@@ -93,9 +93,13 @@ uv build --wheel --out-dir /tmp/pcvl-wheels
 
 The isolated build disables tests, examples, docs, and cloud targets. A wheel built directly this
 way uses the builder's shared libraries. Distribution CI additionally repairs Linux wheels with
-`auditwheel` and macOS wheels with `delocate`, preserving the chosen platform policy. Linux CI collects the resolved ELF dependency closure's RPM license files, exact package
-identities, and checksums into the wheel before repair, and regenerates metadata and `RECORD`.
-Missing attribution fails the job. CMake itself only installs QDMI/JSON notices. Do not rename a wheel's platform tag to claim broader compatibility.
+`auditwheel` and macOS wheels with `delocate`, preserving the chosen platform policy. Linux CI
+uses the effective auditwheel policy to identify the libraries that will be bundled, then collects
+their RPM license files, exact package identities, and checksums into the wheel before repair.
+Policy-exempt libraries supplied by the host are not distributed in the wheel. Metadata and
+`RECORD` are regenerated, and missing attribution for a bundled library fails the job. CMake
+itself only installs QDMI/JSON notices. Do not rename a wheel's platform tag to claim broader
+compatibility.
 
 Install the result into a new virtual environment, with commands run outside the source tree:
 

@@ -23,7 +23,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
-#include <iterator>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -38,8 +38,15 @@ int set_string_parameter(PCVL_QDMI_Device_Session session,
 
 std::string read_file(const char *path) {
   std::ifstream file(path);
-  return {std::istreambuf_iterator<char>(file),
-          std::istreambuf_iterator<char>()};
+  if (!file) {
+    return {};
+  }
+  std::ostringstream contents;
+  contents << file.rdbuf();
+  if (file.bad() || contents.bad()) {
+    return {};
+  }
+  return contents.str();
 }
 
 void print_status_error(const std::string &label, const int status) {

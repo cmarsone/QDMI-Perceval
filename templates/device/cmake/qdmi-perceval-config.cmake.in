@@ -23,13 +23,49 @@ if(NOT TARGET qdmi-perceval::qdmi-perceval AND NOT TARGET qdmi-perceval)
   include("${CMAKE_CURRENT_LIST_DIR}/qdmi-perceval-targets.cmake")
 endif()
 
-# Keep the historical unqualified target and the namespaced target available
-# for installed consumers and for callers that already added the source tree.
+# Keep the historical unqualified target and the namespaced target available for
+# installed consumers and for callers that already added the source tree.
 if(TARGET qdmi-perceval AND NOT TARGET qdmi-perceval::qdmi-perceval)
   add_library(qdmi-perceval::qdmi-perceval ALIAS qdmi-perceval)
 elseif(TARGET qdmi-perceval::qdmi-perceval AND NOT TARGET qdmi-perceval)
   add_library(qdmi-perceval ALIAS qdmi-perceval::qdmi-perceval)
 endif()
+
+# auditwheel stores private runtime libraries beside the Python package. The
+# loader finds them through ELF RPATHs, but GNU ld also needs a link-time hint
+# for indirect dependencies when compiling an application against this wheel.
+# Resolve it at import time so moving the environment keeps the package usable.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  get_filename_component(
+    _pcvl_vendor_dir "${PACKAGE_PREFIX_DIR}/../../../qdmi_perceval.libs"
+    ABSOLUTE)
+  if(IS_DIRECTORY "${_pcvl_vendor_dir}")
+    get_target_property(_pcvl_import_target qdmi-perceval::qdmi-perceval
+                        ALIASED_TARGET)
+    if(NOT _pcvl_import_target)
+      set(_pcvl_import_target qdmi-perceval::qdmi-perceval)
+    endif()
+    get_target_property(_pcvl_is_imported "${_pcvl_import_target}" IMPORTED)
+    if(_pcvl_is_imported)
+      set(_pcvl_link_option "LINKER:-rpath-link,${_pcvl_vendor_dir}")
+      get_target_property(_pcvl_link_options "${_pcvl_import_target}"
+                          INTERFACE_LINK_OPTIONS)
+      list(FIND _pcvl_link_options "${_pcvl_link_option}" _pcvl_option_index)
+      if(_pcvl_option_index EQUAL -1)
+        set_property(
+          TARGET "${_pcvl_import_target}"
+          APPEND
+          PROPERTY INTERFACE_LINK_OPTIONS "${_pcvl_link_option}")
+      endif()
+    endif()
+  endif()
+endif()
+unset(_pcvl_vendor_dir)
+unset(_pcvl_import_target)
+unset(_pcvl_is_imported)
+unset(_pcvl_link_option)
+unset(_pcvl_link_options)
+unset(_pcvl_option_index)
 
 check_required_components(qdmi-perceval)
 

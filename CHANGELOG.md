@@ -61,6 +61,8 @@ clients compiled against a different minor or major version.
   Linux wheel notices only for libraries actually bundled under the effective auditwheel policy.
 - Resolve shared RPM notices through companion packages with an identical source RPM and record
   those providers in the wheel's attribution manifest.
+- Supply a relocatable link-time search path for the repaired Linux wheel's private libraries
+  when consuming its CMake package from a C or C++ application.
 - Select the Linux runtime CA bundle from an explicit `SSL_CERT_FILE` or system trust paths,
   avoiding RPM curl's build-machine certificate path in portable wheels while preserving TLS
   verification. Add offline protocol-version and trust-store regression tests.

@@ -53,6 +53,11 @@ exact `share/cmake/qdmi-perceval` directory. Include `<pcvl_qdmi/device.h>` and 
 functions. The historical `qdmi-perceval` target remains available as an alias. The exported
 package does not run `find_dependency` for private implementation dependencies.
 
+On Linux, the wheel's CMake package also supplies a link-time search path for auditwheel's
+bundled private libraries. It is computed relative to the installed wheel layout, so consumers
+do not need to set an ambient library path. Native installations without a bundle and macOS
+installations keep their normal linker configuration.
+
 Verify a native build using a new directory outside the checkout:
 
 ```console

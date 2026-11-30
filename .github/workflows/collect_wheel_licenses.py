@@ -73,42 +73,84 @@ def vendored_dependencies(wheel: Path, policy_base: str) -> tuple[list[Path], st
     return paths, policy.name
 
 
+def rpm_identity(name: str) -> dict:
+    """Read the installed binary RPM identity and exact originating source RPM."""
+    query = (
+        "%{NAME}\n%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n%{SOURCERPM}\n%{LICENSE}\n"
+    )
+    identity = output("rpm", "-q", "--qf", query, name).splitlines()
+    if len(identity) != 4 or not all(identity) or identity[2] == "(none)":
+        raise RuntimeError(f"Incomplete RPM identity or license metadata for {name}")
+    return dict(zip(("name", "evra", "source_rpm", "license"), identity, strict=True))
+
+
+def rpm_license_files(name: str) -> list[Path]:
+    """Keep empty declarations distinct from declared files missing on disk."""
+    files = sorted(
+        {
+            Path(path)
+            for path in output("rpm", "-q", "--licensefiles", name).splitlines()
+        }
+    )
+    missing = [
+        str(path) for path in files if not path.is_absolute() or not path.is_file()
+    ]
+    if missing:
+        raise RuntimeError(f"RPM {name} declares missing license files: {missing}")
+    return files
+
+
 def rpm_notices(libraries: list[Path]) -> tuple[dict, dict]:
-    """Return exact installed RPM identities and their declared license files."""
+    """Collect direct notices or notices from the exact same source RPM."""
     owners: dict[str, list[str]] = {}
     names: set[str] = set()
     for library in libraries:
         packages = output("rpm", "-qf", "--qf", "%{NAME}\n", str(library)).splitlines()
         if not packages or any(not name.strip() for name in packages):
-            raise RuntimeError("An ELF dependency has no RPM owner")
+            raise RuntimeError(f"Vendored ELF dependency has no RPM owner: {library}")
         owners[str(library)] = sorted(set(packages))
         names.update(packages)
     packages = {}
-    query = (
-        "%{NAME}\n%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n%{SOURCERPM}\n%{LICENSE}\n"
-    )
+    source_packages = None
     for name in sorted(names):
-        identity = output("rpm", "-q", "--qf", query, name).splitlines()
-        if len(identity) != 4 or not identity[3].strip():
-            raise RuntimeError("Incomplete RPM identity or license metadata")
-        files = sorted(
-            {
-                Path(path)
-                for path in output("rpm", "-q", "--licensefiles", name).splitlines()
-            }
-        )
-        if not files or any(
-            not path.is_absolute() or not path.is_file() for path in files
-        ):
-            raise RuntimeError(f"RPM license text is missing for {name}")
+        identity = rpm_identity(name)
+        files = rpm_license_files(name)
+        providers = [identity] if files else []
+        if not files:
+            # Some RPM families place shared licenses in a required companion
+            # package: e.g. pcre2's DSOs use pcre2-syntax's COPYING/LICENCE.
+            # Accept only installed providers built from the *same exact*
+            # source RPM, never a similarly named or unrelated package.
+            if source_packages is None:
+                source_packages = {}
+                for line in output(
+                    "rpm", "-qa", "--qf", "%{NAME}\t%{SOURCERPM}\n"
+                ).splitlines():
+                    fields = line.split("\t")
+                    if len(fields) != 2:
+                        raise RuntimeError("Malformed installed RPM source inventory")
+                    source_packages.setdefault(fields[1], set()).add(fields[0])
+            for provider in sorted(
+                source_packages.get(identity["source_rpm"], set()) - {name}
+            ):
+                provider_files = rpm_license_files(provider)
+                if provider_files:
+                    provider_identity = rpm_identity(provider)
+                    if provider_identity["source_rpm"] != identity["source_rpm"]:
+                        raise RuntimeError(
+                            "A license provider's source RPM changed during collection"
+                        )
+                    providers.append(provider_identity)
+                    files.extend(provider_files)
+        if not files:
+            raise RuntimeError(
+                f"RPM {name} has no license files and no installed notice provider "
+                f"from the exact source RPM {identity['source_rpm']}"
+            )
         packages[name] = {
-            "identity": {
-                "name": identity[0],
-                "evra": identity[1],
-                "source_rpm": identity[2],
-                "license": identity[3],
-            },
-            "files": files,
+            "identity": identity,
+            "files": sorted(set(files)),
+            "notice_providers": providers,
         }
     return packages, owners
 
@@ -132,6 +174,7 @@ def add_notices(unpacked: Path, packages: dict, owners: dict, policy_name: str) 
         if not name or name in {".", ".."} or any(c not in allowed for c in name):
             raise RuntimeError("Unexpected RPM package name")
         entry = dict(package["identity"])
+        entry["notice_providers"] = package["notice_providers"]
         entry["notices"] = []
         for source in package["files"]:
             if not source.is_absolute() or ".." in source.parts:

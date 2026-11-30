@@ -101,6 +101,10 @@ Policy-exempt libraries supplied by the host are not distributed in the wheel. M
 itself only installs QDMI/JSON notices. Do not rename a wheel's platform tag to claim broader
 compatibility.
 
+If an RPM stores its shared notices in a companion package, the collector requires an exact
+source-RPM match and records the full notice-provider identity in the manifest. A declared
+license file missing from the image still fails collection.
+
 Install the result into a new virtual environment, with commands run outside the source tree:
 
 ```console

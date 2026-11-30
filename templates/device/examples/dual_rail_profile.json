@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "encoding": "dual_rail",
+  "mode_count": 6,
+  "qubits": [
+    { "index": 7, "modes": [0, 1] },
+    { "index": 12, "modes": [2, 3] }
+  ],
+  "ancillas": [{ "mode": 4, "photons": 1 }],
+  "operations": [
+    {
+      "name": "rz",
+      "qubits_num": 1,
+      "parameters_num": 1,
+      "sites": [[7], [12]],
+      "fidelity": 0.99,
+      "duration": 10
+    }
+  ],
+  "duration_unit": "ns",
+  "duration_scale_factor": 1.0
+}

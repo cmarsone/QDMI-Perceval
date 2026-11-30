@@ -17,8 +17,8 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#include "pcvl_qdmi/device.h"
 #include "enum_strings.hpp"
+#include "pcvl_qdmi/device.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -32,25 +32,28 @@ namespace {
 int set_string_parameter(PCVL_QDMI_Device_Session session,
                          const QDMI_Device_Session_Parameter param,
                          const std::string &value) {
-  return PCVL_QDMI_device_session_set_parameter(session, param, value.size() + 1,
-                                                value.c_str());
+  return PCVL_QDMI_device_session_set_parameter(
+      session, param, value.size() + 1, value.c_str());
 }
 
 std::string read_file(const char *path) {
   std::ifstream file(path);
-  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  return {std::istreambuf_iterator<char>(file),
+          std::istreambuf_iterator<char>()};
 }
 
 void print_status_error(const std::string &label, const int status) {
-  std::cerr << label << " failed with " << pcvl_qdmi::status_code_to_string(status)
-            << " (" << status << ")\n";
+  std::cerr << label << " failed with "
+            << pcvl_qdmi::status_code_to_string(status) << " (" << status
+            << ")\n";
 }
 
 } // namespace
 
 bool initialize_device_session(const std::string url, const std::string token,
                                const std::string platform_name, int &status,
-                               PCVL_QDMI_Device_Session &session, int &exit_value) {
+                               PCVL_QDMI_Device_Session &session,
+                               int &exit_value) {
   session = nullptr;
   status = PCVL_QDMI_device_session_alloc(&session);
   if (status != QDMI_SUCCESS) {
@@ -101,8 +104,8 @@ bool initialize_device_session(const std::string url, const std::string token,
 
 int main(int argc, char **argv) {
   if (argc != 5) {
-    std::cerr
-        << "Usage: qdmi-perceval-job-example <url> <token> <platform_name> <payload.json>\n";
+    std::cerr << "Usage: qdmi-perceval-job-example <url> <token> "
+                 "<platform_name> <payload.json>\n";
     return EXIT_FAILURE;
   }
 
@@ -136,8 +139,19 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
 
-  status = PCVL_QDMI_device_job_set_parameter(job, QDMI_DEVICE_JOB_PARAMETER_PROGRAM,
-                                              payload.size(), payload.data());
+  const QDMI_Program_Format format = QDMI_PROGRAM_FORMAT_CUSTOM1;
+  status = PCVL_QDMI_device_job_set_parameter(
+      job, QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT, sizeof(format), &format);
+  if (status != QDMI_SUCCESS) {
+    print_status_error("QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT", status);
+    PCVL_QDMI_device_job_free(job);
+    PCVL_QDMI_device_session_free(session);
+    PCVL_QDMI_device_finalize();
+    return EXIT_FAILURE;
+  }
+
+  status = PCVL_QDMI_device_job_set_parameter(
+      job, QDMI_DEVICE_JOB_PARAMETER_PROGRAM, payload.size(), payload.data());
   if (status != QDMI_SUCCESS) {
     print_status_error("QDMI_DEVICE_JOB_PARAMETER_PROGRAM", status);
     PCVL_QDMI_device_job_free(job);
@@ -167,9 +181,9 @@ int main(int argc, char **argv) {
   }
 
   std::string job_id(job_id_size == 0 ? 0 : job_id_size - 1, '\0');
-  status = PCVL_QDMI_device_job_query_property(
-      job, QDMI_DEVICE_JOB_PROPERTY_ID, job_id.size() + 1, job_id.data(),
-      nullptr);
+  status = PCVL_QDMI_device_job_query_property(job, QDMI_DEVICE_JOB_PROPERTY_ID,
+                                               job_id.size() + 1, job_id.data(),
+                                               nullptr);
   if (status != QDMI_SUCCESS) {
     print_status_error("PCVL_QDMI_device_job_query_property(ID:data)", status);
     PCVL_QDMI_device_job_free(job);
@@ -209,7 +223,8 @@ int main(int argc, char **argv) {
   status = PCVL_QDMI_device_job_get_results(job, QDMI_JOB_RESULT_CUSTOM1, 0,
                                             nullptr, &raw_size);
   if (status != QDMI_SUCCESS) {
-    print_status_error("PCVL_QDMI_device_job_get_results(CUSTOM1:size)", status);
+    print_status_error("PCVL_QDMI_device_job_get_results(CUSTOM1:size)",
+                       status);
     PCVL_QDMI_device_job_free(job);
     PCVL_QDMI_device_session_free(session);
     PCVL_QDMI_device_finalize();
@@ -220,7 +235,8 @@ int main(int argc, char **argv) {
                                             raw_result.size() + 1,
                                             raw_result.data(), nullptr);
   if (status != QDMI_SUCCESS) {
-    print_status_error("PCVL_QDMI_device_job_get_results(CUSTOM1:data)", status);
+    print_status_error("PCVL_QDMI_device_job_get_results(CUSTOM1:data)",
+                       status);
     PCVL_QDMI_device_job_free(job);
     PCVL_QDMI_device_session_free(session);
     PCVL_QDMI_device_finalize();
@@ -232,12 +248,12 @@ int main(int argc, char **argv) {
                                             nullptr, &serialized_size);
   if (status == QDMI_SUCCESS && serialized_size > 0) {
     std::string serialized_result(serialized_size - 1, '\0');
-    status = PCVL_QDMI_device_job_get_results(job, QDMI_JOB_RESULT_CUSTOM2,
-                                              serialized_result.size() + 1,
-                                              serialized_result.data(), nullptr);
+    status = PCVL_QDMI_device_job_get_results(
+        job, QDMI_JOB_RESULT_CUSTOM2, serialized_result.size() + 1,
+        serialized_result.data(), nullptr);
     if (status == QDMI_SUCCESS) {
-      std::cout << "\nSerialized Perceval results:\n" << serialized_result
-                << "\n";
+      std::cout << "\nSerialized Perceval results:\n"
+                << serialized_result << "\n";
     }
   }
 

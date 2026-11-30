@@ -13,16 +13,59 @@ clients compiled against a different minor or major version.
 
 ### Added
 
+- Add repeatable clean-install validation for C, C++, and the historical CMake target, plus wheel
+  inspection and installed native ABI tests. CI builds actual Perceval artifacts on Linux/macOS,
+  removes the checkout before source-to-wheel builds, and uploads documentation for review.
+- Extend the example driver with Perceval URL, platform, and profile defaults plus per-session
+  client overrides. Add real dynamic-library client-to-device integration tests and an explicitly
+  opt-in cloud executable with offline input preflight coverage.
+- Add an explicit dual-rail logical profile through Perceval session CUSTOM2 or provider
+  `specs.qdmi`, with stable QDMI sites, declared operations, coupling tuples, and optional timing
+  and fidelity metadata. Optical mode limits never imply a qubit count or gate set.
+- Convert legacy Perceval BSCount, BSSamples, and BSDistribution results (including base64/zlib
+  wrappers) into QDMI histograms, ordered shots, and dense/sparse probabilities using that profile.
+  Keep raw results available and reject unsupported encodings without implicit postselection.
+- Document the Perceval CUSTOM1 program contract and add deterministic device tests using an
+  injected HTTP transport and monotonic clock, without cloud credentials or network access.
 - 👷 Add mergify configuration for easier backports and maintenance of release branches ([#355]) ([\@burgholzer])
 - 🤖 Add policy for AI usage within the project ([#354]) ([\@burgholzer])
 
 ### Changed
 
+- Pin standalone QDMI to immutable commit `1bc79f040ca57b31c8526cc9425478f8ceb632fe` with an
+  archive SHA256; require explicit overrides instead of a moving branch or implicit installed API.
+- Regenerate the `qdmi-perceval` Python lockfile, include all native sources in source distributions,
+  disable optional build targets for wheels, and expose deterministic installed paths.
+- Export relocatable `qdmi-perceval::qdmi-perceval` and legacy targets with self-contained headers
+  and QDMI/JSON license notices. Define Linux manylinux_2_34 and macOS 11+ wheel policies.
+- Retire the generic template generator in this concrete backend fork and remove obsolete
+  template CI and automatic documentation publication.
+- Make driver and session initialization transactional, propagate device errors, preserve
+  configuration order, and release outstanding jobs and sessions before unloading devices.
+- Normalize Perceval programs using the session platform and make SHOTSNUM override
+  `payload.max_shots`. Validate JSON, typed parameters, response schemas, and state transitions;
+  bound polling and cancellation by their remaining deadlines and isolate platform status by session.
+- Use nlohmann/json 3.12.0 for Perceval JSON handling and a private RAII libcurl transport.
+- Require zlib for bounded decompression of legacy Perceval measurement results.
 - 🚸 Export _all_ device headers (incl. `constants.h`) as part of device implementations such that they do not need to link against the header-only QDMI library anymore ([#325]) ([\@ystade], [\@burgholzer])
 - 🚸 Increase robustness of the QDMI device template (complete install instructions, uv caching, code cleanup) ([#333]) ([\@burgholzer])
 - 🚸 Add a symbol-export header for compiling devices with hidden symbol visibility ([#334]) ([\@burgholzer])
 - 📝 Improve contributing guidelines and documentation ([#354]) ([\@burgholzer])
 - 📝 Improve documentation of the QDMI device template ([#354]) ([\@burgholzer])
+
+### Fixed
+
+- Resolve shared QDMI Client API references in Device-only Doxygen input using immutable upstream
+  source links, preserving installed headers, and fail documentation builds on warnings.
+- Select the Linux runtime CA bundle from an explicit `SSL_CERT_FILE` or system trust paths,
+  avoiding RPM curl's build-machine certificate path in portable wheels while preserving TLS
+  verification. Add offline protocol-version and trust-store regression tests.
+- Support HTTP(S)-only protocol restrictions on older supported libcurl runtimes when building
+  with a newer SDK, preserving the macOS 11 deployment target.
+- Preserve the final character of non-NUL-terminated client parameters and allow zero-byte
+  result arrays to pass through the driver to their device implementation.
+- Validate Perceval result retrieval without requiring a preceding status check, retain only
+  responses valid for the requested format, and keep support probes independent of the network.
 
 ## [1.2.1] - 2025-12-22
 

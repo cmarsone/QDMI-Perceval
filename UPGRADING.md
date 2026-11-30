@@ -6,6 +6,126 @@ complete list of changes, including minor and patch releases, please refer to th
 
 ## [Unreleased]
 
+### Perceval distribution and dependency baseline
+
+Standalone builds now pin QDMI commit `1bc79f040ca57b31c8526cc9425478f8ceb632fe`, the matching
+1.3.0-dev API baseline. They no longer select `develop` or an implicitly discovered installed
+release. Replace old `QDMI_REV` / `QDMI_REPO_OWNER` / `QDMI_VERSION` source overrides with an
+explicit `PCVL_QDMI_SOURCE_URL` plus `PCVL_QDMI_SOURCE_SHA256`, an audited
+`FETCHCONTENT_SOURCE_DIR_QDMI`, or a parent-provided `qdmi::qdmi` target. Overrides carry their
+own API/ABI compatibility responsibility; see the dependency guide.
+
+Installed applications should link `qdmi-perceval::qdmi-perceval`; the historical `qdmi-perceval`
+target remains available. Install Runtime and Development components together when compiling.
+On Linux, a nonempty `SSL_CERT_FILE` explicitly selects the trust bundle; otherwise common
+system bundles are detected before using curl's default. Invalid explicit paths fail requests,
+and TLS verification remains enabled. macOS retains its native curl trust configuration.
+Public prefixed headers are included, so consumers no longer need QDMI discovery. The CMake
+package can move with its prefix. libcurl and zlib runtimes must still be available.
+
+The Python distribution remains `qdmi-perceval`, with namespace `perceval.qdmi` and Python 3.10+.
+The corrected lockfile replaces the stale generic project entry. `--cmake_dir` now returns the
+exact `share/cmake/qdmi-perceval` package directory; pass it as `qdmi-perceval_DIR`. Library lookup
+rejects ambiguous or missing artifacts. The wheel ships a Device plugin and artifact-path helper,
+not Python job bindings or the example QDMI Client driver. Its Python tag is `py3-none` with a
+native platform tag. CI targets Linux x86_64 manylinux_2_34 and macOS 11+ arm64/x86_64; Windows and
+musl wheels are excluded. Inspect runtime requirements before distributing a locally built wheel.
+
+Generic template generation is disabled: this fork's backend cannot be safely transformed by the
+former MY-name substitutions. Build `templates/device` directly, or use upstream QDMI to generate
+another backend. CI now tests concrete Perceval distributions and uploads documentation without
+automatic publication. The live cloud test remains disabled by default.
+
+See [distribution and installation](templates/device/docs/distribution.md) for archive-to-wheel
+and clean-install verification commands. Earlier QDMI release sections below are retained upstream
+history and do not describe releases of the Perceval Python package.
+
+### Perceval configuration through the example QDMI driver
+
+The example driver still accepts legacy `library prefix` configuration lines. For PCVL devices,
+optional default settings can be supplied as `library PCVL base_url platform_name [profile_file]`.
+Use double quotes for fields containing spaces. Paths containing directory components and profile
+paths are relative to the configuration file's directory; bare library filenames keep the dynamic
+loader's search rules. Update older external configurations that relied on resolving relative
+library paths against the process working directory. Tokens remain client-session parameters and
+do not belong in the driver configuration.
+
+Before client session initialization, set TOKEN and optionally override Perceval defaults using
+client CUSTOM1 (base URL), CUSTOM2 (platform name), and CUSTOM3 (profile JSON). These client
+extensions apply only to PCVL devices. In particular, client CUSTOM2 is the platform name whereas
+native device CUSTOM2 is the profile. Explicit client values override file defaults. The device
+continues to validate URLs and profiles locally; an empty Perceval token produces PERMISSIONDENIED.
+
+Malformed, duplicate, and empty configuration files now fail instead of being silently skipped.
+Driver initialization and session initialization roll back all temporary resources on error and
+can be retried. Device allocation, parameter, and initialization errors are returned unchanged.
+Call `QDMI_driver_init` successfully before allocating a session. Driver shutdown is idempotent
+and releases outstanding jobs, sessions, and device libraries in that order; handles must not be
+used after their session is freed or the driver is shut down.
+
+The optional cloud test is omitted unless `BUILD_QDMI_PERCEVAL_CLOUD_TESTS=ON`. Even then, it
+returns skip code 77 without `PCVL_RUN_CLOUD_TEST=1` and all required connection/payload settings.
+`PCVL_CLOUD_PREFLIGHT_ONLY=1` validates local inputs and exits before initializing the driver.
+The normal integration suite uses a private device DSO and simulated transport, with no cloud
+credentials or network requests. See the [driver guide](templates/device/docs/driver.md) for
+configuration, preflight, and explicitly enabled live-test commands.
+
+### Optional Perceval logical topology and standard results
+
+Existing programs and raw CUSTOM1/CUSTOM2 results retain their meanings. To expose logical QDMI
+sites and operations, provide the adapter's version-1 dual-rail profile as JSON in session CUSTOM2
+before initialization, or publish it as `specs.qdmi` in the platform response. A local profile has
+priority. This is an adapter extension, not an official Perceval PlatformSpecs field. See the
+[profile example](templates/device/examples/dual_rail_profile.json) and
+[contract](templates/device/docs/contract.md).
+
+Each declared logical site has an explicit index and two reported output-mode indices. Logical
+`0` is occupation `[1,0]` and logical `1` is `[0,1]`. Bitstrings follow ascending logical indices,
+most significant bit first. Declare fixed ancilla occupations when present; unassigned modes
+default to vacuum. The adapter never derives qubits from a maximum number of optical modes, gates
+from acquisition commands, or a logical mapping from an opaque serialized architecture.
+
+The profile declares supported operation tuples and parameters. It does not translate programs
+or verify those declarations against physical gate capabilities. Topology handles remain stable
+until their session is freed; refreshing platform status does not replace this snapshot.
+
+With a profile, standard QDMI results can be requested for legacy `:PCVL:` measurement formats:
+BSCount supplies histogram counts and empirical probabilities, BSSamples additionally preserves
+the actual shot order, and BSDistribution supplies probabilities only. No counts or amplitudes
+are invented from probabilities. Data outside the declared logical subspace returns NOTSUPPORTED
+without silently discarding observations. Malformed converted data can be retried while the
+validated raw response remains accessible.
+
+The native build now requires zlib in addition to libcurl and nlohmann/json. Pure support probes
+for implemented standard selectors remain local; an actual value/size query may resolve provider
+metadata and can return NOTSUPPORTED if no explicit profile or compatible measurement exists.
+
+### Perceval device program and session validation
+
+The Perceval device now requires an HTTP(S) BASEURL, a nonempty Bearer TOKEN, and the platform name
+in session parameter CUSTOM1 before session initialization. Initialization is local and does not
+authenticate against the cloud.
+
+CUSTOM1 programs must be JSON objects containing a nonempty string `pcvl_version` and an object
+`payload` with a nonempty string `command`. The session platform is inserted as `platform_name`;
+remove any conflicting platform name and replace `platform_id` with the session platform name.
+Command-specific experiment data remains the caller's responsibility.
+
+SHOTSNUM is a positive `size_t` and now overrides `payload.max_shots` regardless of setter order.
+It does not change `max_samples`. Both JSON limits, when present, must be positive integers that
+fit in `size_t`. PROGRAM queries return the effective normalized JSON bytes without a trailing
+NUL. SHOTSNUM queries return NOTSUPPORTED when neither the program nor a setter provides a limit.
+
+Result retrieval refreshes job status as needed. An unfinished or canceled job returns
+INVALIDARGUMENT; CUSTOM2 requires a nonempty string `results`. Cancellation succeeds only after
+the server confirms CANCELED; a pending cancellation can return TIMEOUT after ten seconds.
+STATUS queries refresh platform information instead of returning a process-global cached status.
+Other platform properties are cached within each session.
+
+Device tests use a private fake transport and clock and no longer submit cloud jobs. See the
+[Perceval contract](templates/device/docs/contract.md) for buffers, error codes, and unsupported
+capabilities.
+
 ### No need to link devices against the QDMI header-only library
 
 As of this release, the QDMI header-only library is no longer required to be linked into QDMI device implementations.

@@ -16,7 +16,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 [build-system]
-requires = ["scikit-build-core>=0.11.6"]
+requires = ["scikit-build-core>=0.12"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -38,6 +38,7 @@ classifiers = [
   "Intended Audience :: Science/Research",
   "Natural Language :: English",
   "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS :: MacOS X",
   "Programming Language :: C++",
   "Programming Language :: Python",
   "Typing :: Typed",
@@ -71,41 +72,45 @@ cmake.version = "CMakeLists.txt"
 ninja.make-fallback = true
 build-dir = "build/{wheel_tag}/{build_type}"
 build.targets = ["qdmi-perceval"]
-wheel.py-api = "py310"
+wheel.py-api = "py3"
+wheel.platlib = true
 wheel.expand-macos-universal-tags = true
 wheel.packages = ["python/perceval"]
 wheel.install-dir = "perceval/qdmi/data"
 install.components = ["qdmi-perceval_Runtime", "qdmi-perceval_Development"]
 
-sdist.include = ["python/perceval/qdmi/_version.py"]
-sdist.exclude = [
-  "**/docs",
-  "**/test",
-  "sitecustomize.py",
-  ".*",
+# Select source files explicitly: new untracked native sources must ship too.
+sdist.inclusion-mode = "manual"
+sdist.include = [
+  "/CMakeLists.txt",
+  "LICENSE",
+  "README.md",
+  "pyproject.toml",
+  "uv.lock",
+  "cmake/**",
+  "src/**",
+  "python/perceval/qdmi/**",
+  "test/python/**",
+  "test/validate_*.py",
+  "test/install-consumer/**",
 ]
+sdist.exclude = [
+  ".*", ".github/**", "docs/**", "examples/**", "sitecustomize.py",
+  "test/*.cpp", "test/*.hpp", "test/*.cmake", "test/CMakeLists.txt",
+  "**/__pycache__/**", "**/*.pyc", "build/**", "dist/**",
+]
+
 
 [tool.scikit-build.cmake.define]
 BUILD_QDMI_PERCEVAL_DOCS = "OFF"
 BUILD_QDMI_PERCEVAL_TESTS = "OFF"
+BUILD_QDMI_PERCEVAL_EXAMPLES = "OFF"
+BUILD_QDMI_PERCEVAL_CLOUD_TESTS = "OFF"
 
-[[tool.scikit-build.generate]]
-path = "perceval/qdmi/_version.py"
-template = '''
-version = "${version}"
-'''
-
-
-[tool.pytest]
+[tool.pytest.ini_options]
 minversion = "9.0"
-strict = true
-addopts = [
-  "-ra",
-  "--numprocesses=auto", # Automatically use all available CPU cores for parallel testing
-]
-filterwarnings = [
-  "error",
-]
+addopts = ["-ra", "--strict-config", "--strict-markers"]
+filterwarnings = ["error"]
 log_level = "INFO"
 testpaths = ["test/python"]
 
@@ -155,27 +160,22 @@ known-first-party = ["perceval.qdmi"]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-"python/my/qdmi/__main__.py" = ["T201"]
-"test/python/**" = ["T20", "INP001"]
+"python/perceval/qdmi/__main__.py" = ["T201"]
+"test/python/**" = ["T20", "INP001", "PLC2701"]
+"test/validate_*.py" = ["T201", "INP001"]
 
 
 [tool.cibuildwheel]
-build = "cp3*"
-skip = ["cp313t-*"]
+build = "cp310-*"
+skip = ["*-win*"]
 archs = "auto64"
 test-groups = ["test"]
 test-sources = ["test/python"]
 test-command = "pytest test/python"
 build-frontend = "build[uv]"
-enable = ["cpython-freethreading"]
 
 [tool.cibuildwheel.macos]
 environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
-
-[tool.cibuildwheel.windows]
-before-build = "uv pip install delvewheel>=1.11.2"
-repair-wheel-command = "delvewheel repair -w {dest_dir} {wheel} --namespace-pkg my"
-
 
 [tool.uv]
 cache-keys = [

@@ -1,0 +1,146 @@
+# Distribution and installation
+
+## Supported artifacts
+
+The native Device library is C++20 internally and exports a C ABI under `PCVL_QDMI_*`. Its installed
+headers are self-contained: an application does not need to download QDMI, JSON, or the device
+sources. The shared library requires compatible libcurl and zlib runtimes. libcurl 7.62 is the
+minimum; HTTP(S) protocol restrictions also work when a recent SDK is used with an older runtime.
+On Linux, runtime CA selection uses a nonempty `SSL_CERT_FILE` override or an available system CA
+bundle, so a bundled RPM curl does not depend on an AlmaLinux-only certificate path. An invalid
+explicit override fails the request; TLS certificate and hostname verification remain enabled.
+Other operating systems keep the native curl trust configuration.
+
+The Python wheel contains this Device library, prefixed headers, CMake configuration, and notices.
+It requires Python 3.10+ and exposes `perceval.qdmi` metadata and the `qdmi-perceval` command. It
+contains neither Python job bindings nor the example QDMI Client driver, and does not require the
+Perceval SDK. The `py3-none` wheel tag describes the Python wrapper; the platform tag still applies
+to the native library.
+
+CI targets Linux x86_64 and macOS arm64/x86_64. Linux wheels use the `manylinux_2_34` image because
+older selected images provide libcurl below 7.62: glibc 2.34+ and the image's dependency CPU
+requirements apply. macOS wheels target macOS 11+ and use the SDK curl/zlib libraries. Windows and
+musl wheels are excluded. A source build uses the host's dependencies and can have different
+requirements. A platform policy or a configured CI job is not evidence that a particular artifact
+has passed on that platform; inspect its job and consumer results before publishing.
+
+## Build and install with CMake
+
+From the repository root, build the standalone device with optional components disabled:
+
+```console
+cmake -S templates/device -B build-perceval -DCMAKE_BUILD_TYPE=Release -DBUILD_QDMI_PERCEVAL_TESTS=OFF -DBUILD_QDMI_PERCEVAL_EXAMPLES=OFF -DBUILD_QDMI_PERCEVAL_DOCS=OFF -DBUILD_QDMI_PERCEVAL_CLOUD_TESTS=OFF
+cmake --build build-perceval --parallel
+cmake --install build-perceval --prefix /absolute/install/prefix --component qdmi-perceval_Runtime
+cmake --install build-perceval --prefix /absolute/install/prefix --component qdmi-perceval_Development
+```
+
+Development includes headers and CMake exports; Runtime includes the shared library and license
+notices. Install both for compiling applications. Runtime system dependencies are not bundled by
+`cmake --install`. See [dependencies](dependencies.md) for the pinned QDMI source and explicit
+overrides. Initial configuration can download dependencies; the consumers below do not use HTTP.
+
+An application's CMake project can use:
+
+```cmake
+find_package(qdmi-perceval 0.1 CONFIG REQUIRED)
+add_executable(my_application main.c)
+target_link_libraries(my_application PRIVATE qdmi-perceval::qdmi-perceval)
+```
+
+Configure it with `-DCMAKE_PREFIX_PATH=/absolute/install/prefix` or set `qdmi-perceval_DIR` to the
+exact `share/cmake/qdmi-perceval` directory. Include `<pcvl_qdmi/device.h>` and use its prefixed
+functions. The historical `qdmi-perceval` target remains available as an alias. The exported
+package does not run `find_dependency` for private implementation dependencies.
+
+Verify a native build using a new directory outside the checkout:
+
+```console
+python3 templates/device/test/validate_install.py --build-dir build-perceval --work-dir /tmp/pcvl-native-install-check
+```
+
+This installs both components, moves the prefix, rejects build/checkout paths in the installed
+CMake files, then copies and builds independent C and C++ consumers. The C consumers configure a
+logical profile and exercise sites, operations, and job parameters without submitting a job. Both
+exported target names must work. Add `--config Release` for multi-configuration generators.
+
+## Lockfile, source archive, and wheel
+
+Run Python packaging commands from `templates/device/`. The committed `uv.lock` resolves this
+`qdmi-perceval` project and its test/development groups for the declared Python range. Use a recent
+uv (CI pins 0.13.10). Checking or using the lock must not rewrite it:
+
+```console
+uv lock --check
+uv sync --locked --no-default-groups --group test --no-install-project
+```
+
+For an intentional dependency update, edit `pyproject.toml`, run `uv lock`, review the diff, and
+repeat the checks. Build-system requirements are declared separately in `[build-system]`; the
+application lock is not a bit-for-bit lock of every isolated build tool, compiler, or system
+library.
+
+Build the source archive first, then build the wheel from its extracted contents outside the
+checkout. The explicit source manifest includes new native files, package data, the lockfile, and
+verification tools; it excludes build directories and credentials.
+
+```console
+uv build --sdist --out-dir /tmp/pcvl-dist
+# Extract the resulting qdmi_perceval-<version>.tar.gz into /tmp/pcvl-source.
+# Run the following from the extracted project, not the checkout:
+uv build --wheel --out-dir /tmp/pcvl-wheels
+```
+
+The isolated build disables tests, examples, docs, and cloud targets. A wheel built directly this
+way uses the builder's shared libraries. Distribution CI additionally repairs Linux wheels with
+`auditwheel` and macOS wheels with `delocate`, preserving the chosen platform policy. Linux CI collects the resolved ELF dependency closure's RPM license files, exact package
+identities, and checksums into the wheel before repair, and regenerates metadata and `RECORD`.
+Missing attribution fails the job. CMake itself only installs QDMI/JSON notices. Do not rename a wheel's platform tag to claim broader compatibility.
+
+Install the result into a new virtual environment, with commands run outside the source tree:
+
+```console
+python3 -m venv /tmp/pcvl-wheel-env
+/tmp/pcvl-wheel-env/bin/python -m pip install /absolute/path/to/qdmi_perceval-<version>-<tags>.whl
+/tmp/pcvl-wheel-env/bin/python -m perceval.qdmi --version
+/tmp/pcvl-wheel-env/bin/python -m perceval.qdmi --lib_path
+/tmp/pcvl-wheel-env/bin/python -m perceval.qdmi --cmake_dir
+```
+
+`--cmake_dir` returns the exact package directory, suitable for `qdmi-perceval_DIR`. The shared
+library path resolves a dynamic library deterministically and rejects missing or ambiguous
+artifacts. The namespace can coexist with the Perceval SDK, but its job API is separate.
+
+Use the tools shipped in the source archive to inspect the wheel and compile consumers against
+its installed data:
+
+```console
+python3 test/validate_wheel.py /absolute/path/to/package.whl
+/tmp/pcvl-wheel-env/bin/python test/validate_install.py --cmake-dir "$(/tmp/pcvl-wheel-env/bin/python -m perceval.qdmi --cmake_dir)" --work-dir /tmp/pcvl-wheel-consumer
+```
+
+Run the copied `test/python/` suite in the fresh environment with the locked test requirements.
+It checks metadata, CLI behavior, and the real native C ABI through `ctypes`, including the local
+profile and job-parameter flow. Tests must not import an editable installation or use checkout
+paths through `PYTHONPATH`. Installing a wheel alone does not establish that its native dependency
+load paths are usable; the native consumers and `ctypes` tests provide that check.
+
+## CI and documentation
+
+The workflow entry point runs native Debug/Release tests, lock checks on Python 3.10 and 3.14,
+standalone source-to-wheel builds, fresh installs, C/C++ consumers, and a Doxygen documentation
+build. Linux and both macOS architectures have distribution jobs. Wheel jobs remove the checkout
+before building from the source archive. Actions are pinned; normal jobs have read-only repository
+permissions and upload artifacts for review. No package publication, automatic documentation
+publication, or live cloud experiment is performed. Release-note drafting is manual.
+
+To build the Perceval documentation from the repository root:
+
+```console
+cmake -S templates/device -B build-docs -DBUILD_QDMI_PERCEVAL_DOCS=ON -DBUILD_QDMI_PERCEVAL_TESTS=OFF -DBUILD_QDMI_PERCEVAL_EXAMPLES=OFF
+cmake --build build-docs --target qdmi_perceval_docs
+```
+
+Open `build-docs/docs/html/index.html`. Doxygen and its pinned theme are build dependencies only.
+Generic upstream template generation is disabled in this fork because the shipped backend is a
+concrete PCVL implementation. Use upstream QDMI to create another backend.

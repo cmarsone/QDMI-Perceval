@@ -1,74 +1,92 @@
-name: 🇨‌ • CI
+name: Native Perceval and QDMI checks
+
 on:
   workflow_call:
-    inputs:
-      cmake-args:
-        description: "Additional arguments to pass to CMake on every OS"
-        default: ""
-        type: string
-      cmake-args-ubuntu:
-        description: "Additional arguments to pass to CMake on Ubuntu"
-        default: ""
-        type: string
-      cmake-args-macos:
-        description: "Additional arguments to pass to CMake on macOS"
-        default: ""
-        type: string
-    secrets:
-      CODECOV_TOKEN:
-        required: true
 
 permissions:
   contents: read
 
 jobs:
-  cpp-tests-ubuntu:
-    name: 🐧 ${{ matrix.config }}
+  native:
+    name: ${{ matrix.os }} / ${{ matrix.build-type }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
-      matrix:
-        config: [Debug, Release]
       fail-fast: false
-    uses: munich-quantum-toolkit/workflows/.github/workflows/reusable-cpp-tests-ubuntu.yml@afe75175d32177a7291bbb7bd11b3276f60fc810 # v1.17.15
-    with:
-      config: ${{ matrix.config }}
-      cmake-args: ${{ inputs.cmake-args }} ${{ inputs.cmake-args-ubuntu }}
-
-  cpp-tests-macos:
-    name: 🍎
-    uses: munich-quantum-toolkit/workflows/.github/workflows/reusable-cpp-tests-macos.yml@afe75175d32177a7291bbb7bd11b3276f60fc810 # v1.17.15
-    with:
-      cmake-args: ${{ inputs.cmake-args }} ${{ inputs.cmake-args-macos }}
-
-  cpp-tests-install:
-    name: 📦 Install
-    uses: ./.github/workflows/reusable-cpp-install-tests.yml
-    with:
-      cmake-args: ${{ inputs.cmake-args }}
-
-  coverage:
-    name: 📈
-    runs-on: ubuntu-latest
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            build-type: Debug
+          - os: ubuntu-24.04
+            build-type: Release
+          - os: macos-15
+            build-type: Release
+          - os: macos-15-intel
+            build-type: Release
     env:
-      CMAKE_BUILD_PARALLEL_LEVEL: 4
-      CTEST_PARALLEL_LEVEL: 4
-      FORCE_COLOR: 3
-    permissions:
-      contents: read
-      id-token: write
+      CMAKE_BUILD_PARALLEL_LEVEL: "3"
+      CTEST_PARALLEL_LEVEL: "3"
+      PCVL_RUN_CLOUD_TEST: "0"
+      PYTHONNOUSERSITE: "1"
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: Install Ninja
-        run: pipx install ninja
-      - name: Configure CMake
-        run: |
-          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug -DENABLE_COVERAGE=ON -DBUILD_QDMI_DOCS=OFF
-      - name: Build
-        run: cmake --build build --config Debug
-      - name: Test
-        run: ctest -C Debug --output-on-failure --test-dir build --repeat until-pass:3 --timeout 600
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@671740ac38dd9b0130fbe1cec585b89eea48d3de # v5.5.2
         with:
-          fail_ci_if_error: true
-          flags: cpp
-          use_oidc: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@e06108dd0aef18192324c70427afc47652e63a82 # v7.5.0
+        with:
+          version: "0.13.10"
+          python-version: "3.12"
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev zlib1g-dev ninja-build
+      - name: Install the Ninja build tool on macOS
+        if: runner.os == 'macOS'
+        run: |
+          uv tool install ninja
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - name: Configure warnings, core tests, and isolated device tests
+        shell: bash
+        env:
+          BUILD_TYPE: ${{ matrix.build-type }}
+        run: |
+          cmake_options=(
+            -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
+            -DWARNINGS_AS_ERRORS=ON
+            -DBUILD_QDMI_TESTS=ON
+            -DBUILD_QDMI_PERCEVAL_TESTS=ON
+            -DBUILD_QDMI_PERCEVAL_CLOUD_TESTS=OFF
+            -DBUILD_QDMI_DOCS=OFF
+            -DBUILD_QDMI_PERCEVAL_DOCS=OFF
+            -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF
+          )
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            pcvl_sdk="$(xcrun --sdk macosx --show-sdk-path)"
+            cmake_options+=(
+              "-DCMAKE_OSX_SYSROOT=$pcvl_sdk"
+              "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"
+              "-DCURL_INCLUDE_DIR=$pcvl_sdk/usr/include"
+              "-DCURL_LIBRARY=$pcvl_sdk/usr/lib/libcurl.tbd"
+              "-DZLIB_INCLUDE_DIR=$pcvl_sdk/usr/include"
+              "-DZLIB_LIBRARY=$pcvl_sdk/usr/lib/libz.tbd"
+            )
+          fi
+          cmake -S . -B build -G Ninja "${cmake_options[@]}"
+      - name: Build all native targets
+        run: cmake --build build
+      - name: Run the offline core, device, and driver tests
+        run: ctest --test-dir build --output-on-failure --timeout 180 --no-tests=error
+      - name: Validate relocated C and C++ installation consumers
+        run: >-
+          uv run --no-project --python 3.12 python
+          templates/device/test/validate_install.py
+          --build-dir build --work-dir "${{ runner.temp }}/native-install-consumer"
+          --config "${{ matrix.build-type }}"
+      - name: Upload native test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: native-logs-${{ matrix.os }}-${{ matrix.build-type }}
+          path: build/Testing/Temporary/
+          if-no-files-found: ignore

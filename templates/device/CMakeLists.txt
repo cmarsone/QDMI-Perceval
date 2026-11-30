@@ -58,6 +58,8 @@ option(BUILD_QDMI_PERCEVAL_DOCS "Build documentation for the QDMI Perceval devic
 option(BUILD_QDMI_PERCEVAL_EXAMPLES
        "Build example programs for the QDMI Perceval device"
        ${PROJECT_IS_TOP_LEVEL})
+option(BUILD_QDMI_PERCEVAL_CLOUD_TESTS
+       "Build the explicitly opt-in Perceval cloud integration test" OFF)
 
 # Manage external dependencies
 include(cmake/ExternalDependencies.cmake)
@@ -79,9 +81,26 @@ if(BUILD_QDMI_PERCEVAL_EXAMPLES)
   add_subdirectory(examples)
 endif()
 
-# Add the tests
-if(BUILD_QDMI_PERCEVAL_TESTS)
+# Driver integration needs this fork's driver implementation. It is available
+# in a repository checkout even when the generic QDMI examples are disabled.
+if((BUILD_QDMI_PERCEVAL_TESTS OR BUILD_QDMI_PERCEVAL_CLOUD_TESTS)
+   AND NOT TARGET qdmi::example_driver)
+  get_filename_component(PCVL_DRIVER_SOURCE_DIR
+                         "${CMAKE_CURRENT_SOURCE_DIR}/../../examples/driver"
+                         ABSOLUTE)
+  if(EXISTS "${PCVL_DRIVER_SOURCE_DIR}/qdmi_example_driver.cpp")
+    add_subdirectory("${PCVL_DRIVER_SOURCE_DIR}"
+                     "${CMAKE_CURRENT_BINARY_DIR}/example-driver")
+  elseif(BUILD_QDMI_PERCEVAL_CLOUD_TESTS)
+    message(FATAL_ERROR "The cloud test requires this repository's QDMI driver")
+  endif()
+endif()
+
+# Add the tests. The cloud executable does not require GoogleTest.
+if(BUILD_QDMI_PERCEVAL_TESTS OR BUILD_QDMI_PERCEVAL_CLOUD_TESTS)
   enable_testing()
-  include(GoogleTest)
+  if(BUILD_QDMI_PERCEVAL_TESTS)
+    include(GoogleTest)
+  endif()
   add_subdirectory(test)
 endif()

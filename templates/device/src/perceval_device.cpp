@@ -18,279 +18,72 @@
  */
 
 /** @file
- * @brief Template device implementation backed by the Perceval RPC endpoints.
+ * @brief QDMI Device adapter for the Perceval HTTP API.
  */
 
-#include "enum_strings.hpp"
 #include "pcvl_qdmi/device.h"
+#include "photonic_model.hpp"
+#include "result_conversion.hpp"
+#include "runtime.hpp"
 
-#include <array>
-#include <cctype>
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
-#include <ctime>
 #include <curl/curl.h>
-#include <iostream>
+#include <limits>
+#include <map>
+#include <memory>
 #include <new>
+#include <nlohmann/json.hpp>
 #include <optional>
-#include <regex>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
-#include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 
-enum class PCVL_QDMI_DEVICE_SESSION_STATUS : unsigned char { ALLOCATED, INITIALIZED };
+using Json = nlohmann::json;
+using Milliseconds = std::chrono::milliseconds;
+constexpr Milliseconds REQUEST_TIMEOUT{10000};
+constexpr Milliseconds POLL_INTERVAL{1000};
+std::atomic_size_t initializations{0};
 
-struct HttpResponse {
-  long status_code = 0;
-  std::string body;
-};
+enum class SessionStatus : unsigned char { Allocated, Initialized };
 
-struct PCVL_QDMI_Device_State {
-  QDMI_Device_Status status = QDMI_DEVICE_STATUS_OFFLINE;
-};
-
-PCVL_QDMI_Device_State *PCVL_QDMI_get_device_state() {
-  static PCVL_QDMI_Device_State state;
-  return &state;
+// Only library initialization is global. Platform and job states are
+// independent.
+template <class Enum>
+bool valid_enum(Enum value, Enum maximum, Enum first_custom, Enum last_custom) {
+  const auto raw = static_cast<std::int64_t>(value);
+  return (raw >= 0 && raw < static_cast<std::int64_t>(maximum)) ||
+         (raw >= static_cast<std::int64_t>(first_custom) &&
+          raw <= static_cast<std::int64_t>(last_custom));
 }
 
-void PCVL_QDMI_set_device_status(const QDMI_Device_Status status) {
-  PCVL_QDMI_get_device_state()->status = status;
+bool valid_property(QDMI_Device_Property prop) {
+  return valid_enum(prop, QDMI_DEVICE_PROPERTY_MAX,
+                    QDMI_DEVICE_PROPERTY_CUSTOM1, QDMI_DEVICE_PROPERTY_CUSTOM5);
 }
 
-size_t write_callback(char *ptr, size_t size, size_t nmemb, void *userdata) {
-  const auto byte_count = size * nmemb;
-  auto *buffer = static_cast<std::string *>(userdata);
-  buffer->append(ptr, byte_count);
-  return byte_count;
+bool terminal(QDMI_Job_Status status) {
+  return status == QDMI_JOB_STATUS_DONE || status == QDMI_JOB_STATUS_FAILED ||
+         status == QDMI_JOB_STATUS_CANCELED;
 }
 
-std::string join_url(std::string_view base, std::string_view path) {
-  std::string url(base);
-  while (!url.empty() && url.back() == '/') {
-    url.pop_back();
-  }
-  url.append(path);
-  return url;
+bool valid_text(std::string_view value) {
+  return !value.empty() &&
+         std::none_of(value.begin(), value.end(),
+                      [](unsigned char c) { return c < 0x20 || c == 0x7f; });
 }
 
-std::optional<std::string> url_encode(std::string_view input) {
-  auto *curl = curl_easy_init();
-  if (curl == nullptr) {
-    return std::nullopt;
-  }
-  char *escaped =
-      curl_easy_escape(curl, std::string(input).c_str(), static_cast<int>(input.size()));
-  if (escaped == nullptr) {
-    curl_easy_cleanup(curl);
-    return std::nullopt;
-  }
-  std::string result(escaped);
-  curl_free(escaped);
-  curl_easy_cleanup(curl);
-  return result;
-}
-
-bool http_request(std::string_view method, std::string_view url,
-                  std::string_view token, std::optional<std::string_view> body,
-                  HttpResponse &response) {
-  response = {};
-  auto *curl = curl_easy_init();
-  if (curl == nullptr) {
-    return false;
-  }
-
-  curl_slist *headers = nullptr;
-  const std::string auth_header = "Authorization: Bearer " + std::string(token);
-  const std::string url_string(url);
-  headers = curl_slist_append(headers, auth_header.c_str());
-  headers = curl_slist_append(headers, "Accept: application/json");
-  if (body.has_value()) {
-    headers = curl_slist_append(headers, "Content-Type: application/json");
-  }
-
-  curl_easy_setopt(curl, CURLOPT_URL, url_string.c_str());
-  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
-  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-  curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
-  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response.body);
-
-  if (method == "POST") {
-    curl_easy_setopt(curl, CURLOPT_POST, 1L);
-    const auto *payload = body.has_value() ? body->data() : "";
-    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload);
-    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE,
-                     static_cast<long>(body.has_value() ? body->size() : 0));
-  }
-
-  const auto rc = curl_easy_perform(curl);
-  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.status_code);
-
-  curl_slist_free_all(headers);
-  curl_easy_cleanup(curl);
-  return rc == CURLE_OK;
-}
-
-std::string regex_escape(std::string_view input) {
-  static const std::regex chars(R"([-[\]{}()*+?.,\^$|#\s])");
-  return std::regex_replace(std::string(input), chars, R"(\$&)");
-}
-
-std::optional<std::string> extract_json_string(const std::string &json,
-                                               std::string_view field) {
-  const std::regex pattern("\"" + regex_escape(field) +
-                           R"(\"\s*:\s*\"((?:\\.|[^\"\\])*)\")");
-  std::smatch match;
-  if (!std::regex_search(json, match, pattern) || match.size() < 2) {
-    return std::nullopt;
-  }
-
-  std::string value = match[1].str();
-  std::string unescaped;
-  unescaped.reserve(value.size());
-  for (size_t i = 0; i < value.size(); ++i) {
-    if (value[i] != '\\') {
-      unescaped.push_back(value[i]);
-      continue;
-    }
-    if (i + 1 >= value.size()) {
-      break;
-    }
-    ++i;
-    switch (value[i]) {
-    case '"':
-    case '\\':
-    case '/':
-      unescaped.push_back(value[i]);
-      break;
-    case 'b':
-      unescaped.push_back('\b');
-      break;
-    case 'f':
-      unescaped.push_back('\f');
-      break;
-    case 'n':
-      unescaped.push_back('\n');
-      break;
-    case 'r':
-      unescaped.push_back('\r');
-      break;
-    case 't':
-      unescaped.push_back('\t');
-      break;
-    default:
-      unescaped.push_back(value[i]);
-      break;
-    }
-  }
-  return unescaped;
-}
-
-std::optional<size_t> find_json_value_start(const std::string &json,
-                                            std::string_view field) {
-  const std::regex pattern("\"" + regex_escape(field) + R"(\"\s*:\s*)");
-  std::smatch match;
-  if (!std::regex_search(json, match, pattern)) {
-    return std::nullopt;
-  }
-  return match.position() + match.length();
-}
-
-std::optional<std::string> extract_json_value(const std::string &json,
-                                              std::string_view field) {
-  const auto start_opt = find_json_value_start(json, field);
-  if (!start_opt.has_value()) {
-    return std::nullopt;
-  }
-
-  size_t start = *start_opt;
-  while (start < json.size() &&
-         std::isspace(static_cast<unsigned char>(json[start])) != 0) {
-    ++start;
-  }
-  if (start >= json.size()) {
-    return std::nullopt;
-  }
-
-  const auto first = json[start];
-  if (first == '"') {
-    size_t pos = start + 1;
-    bool escaped = false;
-    while (pos < json.size()) {
-      const char current = json[pos];
-      if (!escaped && current == '"') {
-        return json.substr(start, pos - start + 1);
-      }
-      escaped = (!escaped && current == '\\');
-      if (escaped && current != '\\') {
-        escaped = false;
-      }
-      ++pos;
-    }
-    return std::nullopt;
-  }
-
-  if (first == '{' || first == '[') {
-    const char open = first;
-    const char close = (first == '{') ? '}' : ']';
-    int depth = 0;
-    bool in_string = false;
-    bool escaped = false;
-    for (size_t pos = start; pos < json.size(); ++pos) {
-      const char current = json[pos];
-      if (in_string) {
-        if (!escaped && current == '"') {
-          in_string = false;
-        }
-        escaped = (!escaped && current == '\\');
-        if (escaped && current != '\\') {
-          escaped = false;
-        }
-        continue;
-      }
-      if (current == '"') {
-        in_string = true;
-        escaped = false;
-        continue;
-      }
-      if (current == open) {
-        ++depth;
-      } else if (current == close) {
-        --depth;
-        if (depth == 0) {
-          return json.substr(start, pos - start + 1);
-        }
-      }
-    }
-    return std::nullopt;
-  }
-
-  size_t pos = start;
-  while (pos < json.size() && json[pos] != ',' && json[pos] != '}') {
-    ++pos;
-  }
-  return json.substr(start, pos - start);
-}
-
-int copy_string_result(const std::string &value, size_t size, void *data,
-                       size_t *size_ret) {
-  if (size_ret != nullptr) {
-    *size_ret = value.size() + 1;
-  }
-  if (data == nullptr) {
-    return QDMI_SUCCESS;
-  }
-  if (size < value.size() + 1) {
-    return QDMI_ERROR_INVALIDARGUMENT;
-  }
-  std::memcpy(data, value.c_str(), value.size() + 1);
-  return QDMI_SUCCESS;
-}
-
-std::string to_parameter_string(size_t size, const void *value) {
+std::string parameter_string(size_t size, const void *value) {
   std::string result(static_cast<const char *>(value), size);
   if (!result.empty() && result.back() == '\0') {
     result.pop_back();
@@ -298,7 +91,130 @@ std::string to_parameter_string(size_t size, const void *value) {
   return result;
 }
 
-QDMI_Job_Status map_perceval_job_status(std::string_view status) {
+bool valid_base_url(const std::string &url) {
+  if (!valid_text(url) || url.find_first_of(" ?#") != std::string::npos ||
+      (!url.starts_with("https://") && !url.starts_with("http://"))) {
+    return false;
+  }
+  using Url = std::unique_ptr<CURLU, decltype(&curl_url_cleanup)>;
+  Url parsed(curl_url(), curl_url_cleanup);
+  if (!parsed ||
+      curl_url_set(parsed.get(), CURLUPART_URL, url.c_str(), 0) != CURLUE_OK) {
+    return false;
+  }
+  char *part = nullptr;
+  if (curl_url_get(parsed.get(), CURLUPART_HOST, &part, 0) != CURLUE_OK) {
+    return false;
+  }
+  const bool has_host = part != nullptr && part[0] != '\0';
+  curl_free(part);
+  for (const auto component :
+       {CURLUPART_USER, CURLUPART_PASSWORD, CURLUPART_OPTIONS}) {
+    part = nullptr;
+    const auto rc = curl_url_get(parsed.get(), component, &part, 0);
+    curl_free(part);
+    if (rc == CURLUE_OK) {
+      return false;
+    }
+  }
+  return has_host;
+}
+
+std::string encode_path_segment(std::string_view value) {
+  if (value == ".") {
+    return "%2E";
+  }
+  if (value == "..") {
+    return "%2E%2E";
+  }
+  constexpr std::string_view hex = "0123456789ABCDEF";
+  std::string result;
+  for (const char byte : value) {
+    const auto c = static_cast<unsigned char>(byte);
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' ||
+        c == '~') {
+      result.push_back(static_cast<char>(c));
+    } else {
+      result.push_back('%');
+      result.push_back(hex[c >> 4]);
+      result.push_back(hex[c & 0xf]);
+    }
+  }
+  return result;
+}
+
+std::optional<Json> parse_object(std::string_view text) {
+  // The JSON lexer treats a raw NUL as end-of-input. Reject it explicitly so
+  // trailing bytes cannot disappear during parsing (escaped \\u0000 is JSON).
+  if (text.find('\0') != std::string_view::npos) {
+    return std::nullopt;
+  }
+  auto value = Json::parse(text.begin(), text.end(), nullptr, false);
+  if (value.is_discarded() || !value.is_object()) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+std::optional<std::string> json_string(const Json &object,
+                                       std::string_view key) {
+  const auto it = object.find(std::string(key));
+  if (it == object.end() || !it->is_string()) {
+    return std::nullopt;
+  }
+  auto value = it->get<std::string>();
+  if (value.empty() || value.find('\0') != std::string::npos) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+std::optional<size_t> positive_size(const Json &value) {
+  if (value.is_number_unsigned()) {
+    const auto number = value.get<std::uint64_t>();
+    if (number > 0 && number <= std::numeric_limits<size_t>::max()) {
+      return static_cast<size_t>(number);
+    }
+  } else if (value.is_number_integer()) {
+    const auto number = value.get<std::int64_t>();
+    if (number > 0 && static_cast<std::uint64_t>(number) <=
+                          std::numeric_limits<size_t>::max()) {
+      return static_cast<size_t>(number);
+    }
+  }
+  return std::nullopt;
+}
+
+int copy_string(const std::string &text, size_t size, void *value,
+                size_t *size_ret) {
+  if (size_ret != nullptr) {
+    *size_ret = text.size() + 1;
+  }
+  if (value != nullptr) {
+    if (size < text.size() + 1) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    std::memcpy(value, text.c_str(), text.size() + 1);
+  }
+  return QDMI_SUCCESS;
+}
+
+template <class T>
+int copy_scalar(T scalar, size_t size, void *value, size_t *size_ret) {
+  if (size_ret != nullptr) {
+    *size_ret = sizeof(T);
+  }
+  if (value != nullptr) {
+    if (size < sizeof(T)) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    std::memcpy(value, &scalar, sizeof(T));
+  }
+  return QDMI_SUCCESS;
+}
+
+std::optional<QDMI_Job_Status> job_status(std::string_view status) {
   if (status == "waiting") {
     return QDMI_JOB_STATUS_QUEUED;
   }
@@ -315,10 +231,10 @@ QDMI_Job_Status map_perceval_job_status(std::string_view status) {
   if (status == "error") {
     return QDMI_JOB_STATUS_FAILED;
   }
-  return QDMI_JOB_STATUS_SUBMITTED;
+  return std::nullopt;
 }
 
-QDMI_Device_Status map_platform_status(std::string_view status) {
+std::optional<QDMI_Device_Status> platform_status(std::string_view status) {
   if (status == "available" || status == "idle") {
     return QDMI_DEVICE_STATUS_IDLE;
   }
@@ -331,591 +247,1032 @@ QDMI_Device_Status map_platform_status(std::string_view status) {
   if (status == "offline" || status == "unreachable") {
     return QDMI_DEVICE_STATUS_OFFLINE;
   }
-  return PCVL_QDMI_get_device_state()->status;
+  return std::nullopt;
 }
 
-constexpr std::array SUPPORTED_PROGRAM_FORMATS = {
-    QDMI_PROGRAM_FORMAT_CUSTOM1,
-};
+int response_error(const pcvl::HttpResponse &response) {
+  if (response.error == pcvl::TransportError::Timeout) {
+    return QDMI_ERROR_TIMEOUT;
+  }
+  if (response.error != pcvl::TransportError::None) {
+    return QDMI_ERROR_FATAL;
+  }
+  switch (response.status_code) {
+  case 401:
+  case 403:
+    return QDMI_ERROR_PERMISSIONDENIED;
+  case 400:
+  case 404:
+  case 422:
+    return QDMI_ERROR_INVALIDARGUMENT;
+  case 409:
+    return QDMI_ERROR_BADSTATE;
+  default:
+    return QDMI_ERROR_FATAL;
+  }
+}
 
 } // namespace
+
+struct PCVL_QDMI_Site_impl_d {
+  pcvl::LogicalQubit qubit;
+};
+
+struct PCVL_QDMI_Operation_impl_d {
+  pcvl::LogicalOperation operation;
+};
 
 struct PCVL_QDMI_Device_Session_impl_d {
   std::string base_url;
   std::string token;
   std::string platform_name;
+  std::shared_ptr<pcvl::Runtime> runtime;
+  std::optional<Json> platform_details;
   std::string platform_details_raw;
-  std::string specs_payload;
-  std::string perfs_payload;
-  std::string specific_circuit_payload;
-  std::string architecture_payload;
-  bool platform_details_loaded = false;
-  PCVL_QDMI_DEVICE_SESSION_STATUS status = PCVL_QDMI_DEVICE_SESSION_STATUS::ALLOCATED;
+  std::shared_ptr<const pcvl::PhotonicProfile> profile;
+  std::vector<std::unique_ptr<PCVL_QDMI_Site_impl_d>> sites;
+  std::vector<std::unique_ptr<PCVL_QDMI_Operation_impl_d>> operations;
+  bool topology_ready = false;
+  SessionStatus status = SessionStatus::Allocated;
 };
 
 struct PCVL_QDMI_Device_Job_impl_d {
+  // The caller must retain the session until all its jobs have been freed.
   PCVL_QDMI_Device_Session session = nullptr;
   QDMI_Program_Format format = QDMI_PROGRAM_FORMAT_CUSTOM1;
   QDMI_Job_Status status = QDMI_JOB_STATUS_CREATED;
   std::string job_id;
   std::string program;
-  size_t num_shots = 0;
+  std::optional<size_t> shots_override;
+  std::optional<size_t> effective_shots;
+  std::optional<Json> result_response;
   std::string raw_result_response;
-  std::string serialized_results;
+  std::shared_ptr<const pcvl::PhotonicProfile> profile;
+  std::map<QDMI_Job_Result, std::vector<std::byte>> converted_results;
+  bool refresh_conversion = false;
 };
-
-struct PCVL_QDMI_Site_impl_d {};
-
-struct PCVL_QDMI_Operation_impl_d {};
 
 namespace {
 
-int ensure_platform_details_loaded(PCVL_QDMI_Device_Session session) {
-  if (session->platform_details_loaded) {
+pcvl::HttpResponse request(PCVL_QDMI_Device_Session session, std::string method,
+                           std::string path,
+                           std::optional<std::string> body = std::nullopt,
+                           Milliseconds timeout = REQUEST_TIMEOUT) {
+  return session->runtime->request({std::move(method), session->base_url + path,
+                                    session->token, std::move(body), timeout});
+}
+
+int normalize_program(Json &program, PCVL_QDMI_Device_Job job,
+                      std::optional<size_t> &shots) {
+  if (!json_string(program, "pcvl_version").has_value() ||
+      !program.contains("payload") || !program["payload"].is_object() ||
+      !json_string(program["payload"], "command").has_value() ||
+      program.contains("platform_id")) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (program.contains("platform_name")) {
+    const auto name = json_string(program, "platform_name");
+    if (!name || *name != job->session->platform_name) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+  }
+  program["platform_name"] = job->session->platform_name;
+  auto &payload = program["payload"];
+  for (const auto *key : {"max_shots", "max_samples"}) {
+    if (payload.contains(key) && !positive_size(payload[key]).has_value()) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+  }
+  if (job->shots_override) {
+    payload["max_shots"] = *job->shots_override;
+  }
+  shots = payload.contains("max_shots") ? positive_size(payload["max_shots"])
+                                        : std::nullopt;
+  return QDMI_SUCCESS;
+}
+
+int load_platform(PCVL_QDMI_Device_Session session, bool refresh) {
+  if (session->platform_details && !refresh) {
     return QDMI_SUCCESS;
   }
-  if (session->platform_name.empty() || session->base_url.empty()) {
-    return QDMI_ERROR_BADSTATE;
+  const auto name = encode_path_segment(session->platform_name);
+  auto response =
+      request(session, "GET", "/api/platforms/" + name + "/processor");
+  if (response.error == pcvl::TransportError::None &&
+      (response.status_code == 404 || response.status_code == 405)) {
+    response = request(session, "GET", "/api/platform/" + name);
   }
-
-  const auto encoded_name = url_encode(session->platform_name);
-  if (!encoded_name.has_value()) {
+  if (response.error != pcvl::TransportError::None ||
+      response.status_code != 200) {
+    return response_error(response);
+  }
+  auto details = parse_object(response.body);
+  if (!details) {
     return QDMI_ERROR_FATAL;
   }
-
-  HttpResponse response;
-  auto ok = http_request(
-      "GET",
-      join_url(session->base_url,
-               "/api/platforms/" + *encoded_name + "/processor"),
-      session->token, std::nullopt, response);
-
-  if (!ok) {
-    return QDMI_ERROR_FATAL;
-  }
-  if (response.status_code == 401 || response.status_code == 403) {
-    return QDMI_ERROR_PERMISSIONDENIED;
-  }
-  if (response.status_code != 200 ||
-      !extract_json_value(response.body, "specs").has_value()) {
-    response = {};
-    ok = http_request("GET",
-                      join_url(session->base_url, "/api/platform/" + *encoded_name),
-                      session->token, std::nullopt, response);
-    if (!ok) {
-      return QDMI_ERROR_FATAL;
-    }
-    if (response.status_code == 401 || response.status_code == 403) {
-      return QDMI_ERROR_PERMISSIONDENIED;
-    }
-    if (response.status_code != 200) {
-      return QDMI_ERROR_FATAL;
-    }
-  }
-
-  session->platform_details_raw = response.body;
-  if (const auto specs = extract_json_value(response.body, "specs"); specs.has_value()) {
-    session->specs_payload = *specs;
-    if (const auto specific =
-            extract_json_value(session->specs_payload, "specific_circuit");
-        specific.has_value()) {
-      session->specific_circuit_payload = *specific;
-    }
-    if (const auto architecture =
-            extract_json_value(session->specs_payload, "architecture");
-        architecture.has_value()) {
-      session->architecture_payload = *architecture;
-    }
-  }
-  if (const auto perfs = extract_json_value(response.body, "perfs"); perfs.has_value()) {
-    session->perfs_payload = *perfs;
-  }
-  if (const auto status = extract_json_string(response.body, "status"); status.has_value()) {
-    PCVL_QDMI_set_device_status(map_platform_status(*status));
-  }
-  session->platform_details_loaded = true;
+  // Commit only a structurally valid response; errors never replace the cache.
+  session->platform_details = std::move(*details);
+  session->platform_details_raw = std::move(response.body);
   return QDMI_SUCCESS;
+}
+
+// Logical profiles are explicit declarations. max_mode_count and native
+// acquisition commands alone never imply logical qubits or gates.
+int ensure_profile(PCVL_QDMI_Device_Session session) {
+  if (session->profile) {
+    return QDMI_SUCCESS;
+  }
+  const auto rc = load_platform(session, false);
+  if (rc != QDMI_SUCCESS) {
+    return rc;
+  }
+  const auto &details = *session->platform_details;
+  if (!details.contains("specs") || !details["specs"].is_object() ||
+      !details["specs"].contains("qdmi")) {
+    return QDMI_ERROR_NOTSUPPORTED;
+  }
+  auto profile = std::make_shared<pcvl::PhotonicProfile>();
+  if (!pcvl::parse_photonic_profile(details["specs"]["qdmi"], *profile)) {
+    // A malformed remote declaration must be retryable like malformed results.
+    session->platform_details.reset();
+    session->platform_details_raw.clear();
+    return QDMI_ERROR_FATAL;
+  }
+  session->profile = std::move(profile);
+  return QDMI_SUCCESS;
+}
+
+int ensure_topology(PCVL_QDMI_Device_Session session) {
+  if (session->topology_ready) {
+    return QDMI_SUCCESS;
+  }
+  const auto rc = ensure_profile(session);
+  if (rc != QDMI_SUCCESS) {
+    return rc;
+  }
+  std::vector<std::unique_ptr<PCVL_QDMI_Site_impl_d>> sites;
+  std::vector<std::unique_ptr<PCVL_QDMI_Operation_impl_d>> operations;
+  for (const auto &qubit : session->profile->qubits) {
+    auto site = std::make_unique<PCVL_QDMI_Site_impl_d>();
+    site->qubit = qubit;
+    sites.push_back(std::move(site));
+  }
+  for (const auto &entry : session->profile->operations) {
+    auto operation = std::make_unique<PCVL_QDMI_Operation_impl_d>();
+    operation->operation = entry;
+    operations.push_back(std::move(operation));
+  }
+  // Refreshing platform status never rebuilds this snapshot or invalidates
+  // handles.
+  session->sites = std::move(sites);
+  session->operations = std::move(operations);
+  session->topology_ready = true;
+  return QDMI_SUCCESS;
+}
+
+template <class T>
+int copy_array(std::span<const T> values, size_t size, void *data,
+               size_t *size_ret) {
+  const auto bytes = values.size_bytes();
+  if (size_ret != nullptr) {
+    *size_ret = bytes;
+  }
+  if (data != nullptr) {
+    if (size < bytes) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    if (bytes != 0) {
+      std::memcpy(data, values.data(), bytes);
+    }
+  }
+  return QDMI_SUCCESS;
+}
+
+PCVL_QDMI_Site find_site(PCVL_QDMI_Device_Session session,
+                         PCVL_QDMI_Site candidate) {
+  const auto it = std::find_if(
+      session->sites.begin(), session->sites.end(),
+      [candidate](const auto &site) { return site.get() == candidate; });
+  return it == session->sites.end() ? nullptr : it->get();
+}
+
+PCVL_QDMI_Site site_index(PCVL_QDMI_Device_Session session, size_t index) {
+  const auto it = std::find_if(
+      session->sites.begin(), session->sites.end(),
+      [index](const auto &site) { return site->qubit.index == index; });
+  return it == session->sites.end() ? nullptr : it->get();
+}
+
+PCVL_QDMI_Operation find_operation(PCVL_QDMI_Device_Session session,
+                                   PCVL_QDMI_Operation candidate) {
+  const auto it =
+      std::find_if(session->operations.begin(), session->operations.end(),
+                   [candidate](const auto &operation) {
+                     return operation.get() == candidate;
+                   });
+  return it == session->operations.end() ? nullptr : it->get();
+}
+
+bool standard_result(QDMI_Job_Result result) {
+  return result == QDMI_JOB_RESULT_SHOTS ||
+         result == QDMI_JOB_RESULT_HIST_KEYS ||
+         result == QDMI_JOB_RESULT_HIST_VALUES ||
+         result == QDMI_JOB_RESULT_PROBABILITIES_DENSE ||
+         result == QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS ||
+         result == QDMI_JOB_RESULT_PROBABILITIES_SPARSE_VALUES;
+}
+
+bool topology_property(QDMI_Device_Property prop) {
+  return prop == QDMI_DEVICE_PROPERTY_QUBITSNUM ||
+         prop == QDMI_DEVICE_PROPERTY_SITES ||
+         prop == QDMI_DEVICE_PROPERTY_OPERATIONS ||
+         prop == QDMI_DEVICE_PROPERTY_COUPLINGMAP ||
+         prop == QDMI_DEVICE_PROPERTY_DURATIONUNIT ||
+         prop == QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR;
+}
+
+int check_job(PCVL_QDMI_Device_Job job, QDMI_Job_Status *status,
+              Milliseconds timeout = REQUEST_TIMEOUT) {
+  if (job->status == QDMI_JOB_STATUS_CREATED || terminal(job->status)) {
+    *status = job->status;
+    return QDMI_SUCCESS;
+  }
+  const auto response =
+      request(job->session, "GET",
+              "/api/job/status/" + encode_path_segment(job->job_id),
+              std::nullopt, timeout);
+  if (response.error != pcvl::TransportError::None ||
+      response.status_code != 200) {
+    return response_error(response);
+  }
+  const auto object = parse_object(response.body);
+  const auto remote = object ? json_string(*object, "status") : std::nullopt;
+  const auto mapped = remote ? job_status(*remote) : std::nullopt;
+  if (!mapped) {
+    return QDMI_ERROR_FATAL;
+  }
+  job->status = *mapped;
+  *status = *mapped;
+  return QDMI_SUCCESS;
+}
+
+pcvl::Clock::time_point deadline_after(pcvl::Runtime &runtime, size_t seconds) {
+  const auto now = runtime.now();
+  const auto max_seconds = std::chrono::duration_cast<std::chrono::seconds>(
+      pcvl::Clock::duration::max());
+  if (seconds > static_cast<std::uintmax_t>(max_seconds.count())) {
+    return pcvl::Clock::time_point::max();
+  }
+  const auto interval = std::chrono::duration_cast<pcvl::Clock::duration>(
+      std::chrono::seconds(static_cast<std::chrono::seconds::rep>(seconds)));
+  if (now > pcvl::Clock::time_point::max() - interval) {
+    return pcvl::Clock::time_point::max();
+  }
+  return now + interval;
+}
+
+Milliseconds remaining(pcvl::Runtime &runtime,
+                       pcvl::Clock::time_point deadline) {
+  const auto now = runtime.now();
+  if (now >= deadline) {
+    return Milliseconds::zero();
+  }
+  if (now <= pcvl::Clock::time_point::max() - REQUEST_TIMEOUT &&
+      deadline >= now + REQUEST_TIMEOUT) {
+    return REQUEST_TIMEOUT;
+  }
+  // Round down so a transport or sleep never receives more than the budget.
+  return std::chrono::duration_cast<Milliseconds>(deadline - now);
+}
+
+int poll_until_terminal(PCVL_QDMI_Device_Job job,
+                        std::optional<pcvl::Clock::time_point> deadline) {
+  auto &runtime = *job->session->runtime;
+  while (!terminal(job->status)) {
+    auto budget = REQUEST_TIMEOUT;
+    if (deadline) {
+      budget = std::min(budget, remaining(runtime, *deadline));
+      if (budget <= Milliseconds::zero()) {
+        return QDMI_ERROR_TIMEOUT;
+      }
+    }
+    QDMI_Job_Status status{};
+    const auto rc = check_job(job, &status, budget);
+    if (deadline && runtime.now() > *deadline) {
+      return QDMI_ERROR_TIMEOUT;
+    }
+    if (rc != QDMI_SUCCESS) {
+      return rc;
+    }
+    if (terminal(status)) {
+      return QDMI_SUCCESS;
+    }
+    auto sleep = POLL_INTERVAL;
+    if (deadline) {
+      sleep = std::min(sleep, remaining(runtime, *deadline));
+    }
+    if (sleep <= Milliseconds::zero()) {
+      return QDMI_ERROR_TIMEOUT;
+    }
+    runtime.sleep_for(sleep);
+  }
+  return QDMI_SUCCESS;
+}
+
+bool supported_property(QDMI_Device_Property prop) {
+  return topology_property(prop) || prop == QDMI_DEVICE_PROPERTY_NAME ||
+         prop == QDMI_DEVICE_PROPERTY_VERSION ||
+         prop == QDMI_DEVICE_PROPERTY_LIBRARYVERSION ||
+         prop == QDMI_DEVICE_PROPERTY_STATUS ||
+         prop == QDMI_DEVICE_PROPERTY_SUPPORTEDPROGRAMFORMATS ||
+         (prop >= QDMI_DEVICE_PROPERTY_CUSTOM1 &&
+          prop <= QDMI_DEVICE_PROPERTY_CUSTOM5);
 }
 
 } // namespace
 
-int PCVL_QDMI_device_initialize() {
-  if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
-    return QDMI_ERROR_FATAL;
+// No C++ exception may escape the C ABI, including failures in the JSON parser
+// or in allocations made by the transport.
+#define PCVL_CATCH_ERRORS                                                      \
+  catch (const std::bad_alloc &) {                                             \
+    return QDMI_ERROR_OUTOFMEM;                                                \
+  }                                                                            \
+  catch (...) {                                                                \
+    return QDMI_ERROR_FATAL;                                                   \
   }
-  PCVL_QDMI_set_device_status(QDMI_DEVICE_STATUS_IDLE);
+
+int PCVL_QDMI_device_initialize() try {
+  (void)pcvl::make_runtime();
+  initializations.fetch_add(1);
   return QDMI_SUCCESS;
 }
+PCVL_CATCH_ERRORS
 
-int PCVL_QDMI_device_finalize() {
-  curl_global_cleanup();
-  PCVL_QDMI_set_device_status(QDMI_DEVICE_STATUS_OFFLINE);
+int PCVL_QDMI_device_finalize() try {
+  auto count = initializations.load();
+  while (count != 0 &&
+         !initializations.compare_exchange_weak(count, count - 1)) {
+  }
   return QDMI_SUCCESS;
 }
+PCVL_CATCH_ERRORS
 
-int PCVL_QDMI_device_session_alloc(PCVL_QDMI_Device_Session *session) {
+int PCVL_QDMI_device_session_alloc(PCVL_QDMI_Device_Session *session) try {
   if (session == nullptr) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-  *session = new (std::nothrow) PCVL_QDMI_Device_Session_impl_d;
-  return *session == nullptr ? QDMI_ERROR_OUTOFMEM : QDMI_SUCCESS;
+  *session = nullptr;
+  auto value = std::make_unique<PCVL_QDMI_Device_Session_impl_d>();
+  value->runtime = pcvl::make_runtime();
+  *session = value.release();
+  return QDMI_SUCCESS;
 }
+PCVL_CATCH_ERRORS
 
-int PCVL_QDMI_device_session_init(PCVL_QDMI_Device_Session session) {
+int PCVL_QDMI_device_session_init(PCVL_QDMI_Device_Session session) try {
   if (session == nullptr) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-  if (session->status != PCVL_QDMI_DEVICE_SESSION_STATUS::ALLOCATED) {
+  if (session->status != SessionStatus::Allocated ||
+      initializations.load() == 0) {
     return QDMI_ERROR_BADSTATE;
   }
   if (session->token.empty()) {
     return QDMI_ERROR_PERMISSIONDENIED;
   }
-  session->status = PCVL_QDMI_DEVICE_SESSION_STATUS::INITIALIZED;
-  return QDMI_SUCCESS;
-}
-
-void PCVL_QDMI_device_session_free(PCVL_QDMI_Device_Session session) { delete session; }
-
-int PCVL_QDMI_device_session_set_parameter(PCVL_QDMI_Device_Session session,
-                                         QDMI_Device_Session_Parameter param,
-                                         const size_t size, const void *value) {
-  if (session == nullptr || (value != nullptr && size == 0) ||
-      (param >= QDMI_DEVICE_SESSION_PARAMETER_MAX &&
-       param != QDMI_DEVICE_SESSION_PARAMETER_CUSTOM1 &&
-       param != QDMI_DEVICE_SESSION_PARAMETER_CUSTOM2 &&
-       param != QDMI_DEVICE_SESSION_PARAMETER_CUSTOM3 &&
-       param != QDMI_DEVICE_SESSION_PARAMETER_CUSTOM4 &&
-       param != QDMI_DEVICE_SESSION_PARAMETER_CUSTOM5)) {
-    return QDMI_ERROR_INVALIDARGUMENT;
-  }
-  if (session->status != PCVL_QDMI_DEVICE_SESSION_STATUS::ALLOCATED) {
+  if (session->base_url.empty() || session->platform_name.empty()) {
     return QDMI_ERROR_BADSTATE;
   }
-  if (value == nullptr) {
-    return (param == QDMI_DEVICE_SESSION_PARAMETER_BASEURL ||
-            param == QDMI_DEVICE_SESSION_PARAMETER_TOKEN ||
-            param == QDMI_DEVICE_SESSION_PARAMETER_CUSTOM1)
-               ? QDMI_SUCCESS
-               : QDMI_ERROR_NOTSUPPORTED;
-  }
+  session->status = SessionStatus::Initialized;
+  return QDMI_SUCCESS;
+}
+PCVL_CATCH_ERRORS
 
-  const auto as_string = to_parameter_string(size, value);
+void PCVL_QDMI_device_session_free(PCVL_QDMI_Device_Session session) {
+  delete session;
+}
+
+int PCVL_QDMI_device_session_set_parameter(PCVL_QDMI_Device_Session session,
+                                           QDMI_Device_Session_Parameter param,
+                                           size_t size, const void *value) try {
+  if (session == nullptr || (value != nullptr && size == 0) ||
+      !valid_enum(param, QDMI_DEVICE_SESSION_PARAMETER_MAX,
+                  QDMI_DEVICE_SESSION_PARAMETER_CUSTOM1,
+                  QDMI_DEVICE_SESSION_PARAMETER_CUSTOM5)) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  const bool supported = param == QDMI_DEVICE_SESSION_PARAMETER_BASEURL ||
+                         param == QDMI_DEVICE_SESSION_PARAMETER_TOKEN ||
+                         param == QDMI_DEVICE_SESSION_PARAMETER_CUSTOM1 ||
+                         param == QDMI_DEVICE_SESSION_PARAMETER_CUSTOM2;
+  if (!supported) {
+    return QDMI_ERROR_NOTSUPPORTED;
+  }
+  if (value == nullptr) {
+    return QDMI_SUCCESS;
+  }
+  if (session->status != SessionStatus::Allocated) {
+    return QDMI_ERROR_BADSTATE;
+  }
+  auto text = parameter_string(size, value);
+  if (param == QDMI_DEVICE_SESSION_PARAMETER_CUSTOM2) {
+    const auto declaration = parse_object(text);
+    auto profile = std::make_shared<pcvl::PhotonicProfile>();
+    if (!declaration || !pcvl::parse_photonic_profile(*declaration, *profile)) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    session->profile = std::move(profile);
+    return QDMI_SUCCESS;
+  }
+  if (!valid_text(text)) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
   switch (param) {
   case QDMI_DEVICE_SESSION_PARAMETER_BASEURL:
-    session->base_url = as_string;
-    return QDMI_SUCCESS;
+    if (!valid_base_url(text)) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    while (text.ends_with('/')) {
+      text.pop_back();
+    }
+    session->base_url = std::move(text);
+    break;
   case QDMI_DEVICE_SESSION_PARAMETER_TOKEN:
-    session->token = as_string;
-    return QDMI_SUCCESS;
+    if (text.find(' ') != std::string::npos) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    session->token = std::move(text);
+    break;
   case QDMI_DEVICE_SESSION_PARAMETER_CUSTOM1:
-    session->platform_name = as_string;
-    return QDMI_SUCCESS;
+    try {
+      // This string is inserted into every JSON program. Reject invalid UTF-8
+      // here, while a failed setter can still leave the session unchanged.
+      (void)Json(text).dump();
+    } catch (const Json::type_error &) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    session->platform_name = std::move(text);
+    break;
   default:
     return QDMI_ERROR_NOTSUPPORTED;
   }
+  return QDMI_SUCCESS;
 }
+PCVL_CATCH_ERRORS
 
 int PCVL_QDMI_device_session_create_device_job(PCVL_QDMI_Device_Session session,
-                                             PCVL_QDMI_Device_Job *job) {
+                                               PCVL_QDMI_Device_Job *job) try {
   if (session == nullptr || job == nullptr) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-  if (session->status != PCVL_QDMI_DEVICE_SESSION_STATUS::INITIALIZED) {
+  *job = nullptr;
+  if (session->status != SessionStatus::Initialized) {
     return QDMI_ERROR_BADSTATE;
   }
-  *job = new (std::nothrow) PCVL_QDMI_Device_Job_impl_d;
-  if (*job == nullptr) {
-    return QDMI_ERROR_OUTOFMEM;
-  }
-  (*job)->session = session;
-  (*job)->status = QDMI_JOB_STATUS_CREATED;
-  (*job)->format = QDMI_PROGRAM_FORMAT_CUSTOM1;
-
+  auto value = std::make_unique<PCVL_QDMI_Device_Job_impl_d>();
+  value->session = session;
+  value->profile = session->profile;
+  *job = value.release();
   return QDMI_SUCCESS;
 }
+PCVL_CATCH_ERRORS
 
 void PCVL_QDMI_device_job_free(PCVL_QDMI_Device_Job job) { delete job; }
 
 int PCVL_QDMI_device_job_set_parameter(PCVL_QDMI_Device_Job job,
-                                     const QDMI_Device_Job_Parameter param,
-                                     const size_t size, const void *value) {
+                                       QDMI_Device_Job_Parameter param,
+                                       size_t size, const void *value) try {
   if (job == nullptr || (value != nullptr && size == 0) ||
-      (param >= QDMI_DEVICE_JOB_PARAMETER_MAX &&
-       param != QDMI_DEVICE_JOB_PARAMETER_CUSTOM1 &&
-       param != QDMI_DEVICE_JOB_PARAMETER_CUSTOM2 &&
-       param != QDMI_DEVICE_JOB_PARAMETER_CUSTOM3 &&
-       param != QDMI_DEVICE_JOB_PARAMETER_CUSTOM4 &&
-       param != QDMI_DEVICE_JOB_PARAMETER_CUSTOM5)) {
+      !valid_enum(param, QDMI_DEVICE_JOB_PARAMETER_MAX,
+                  QDMI_DEVICE_JOB_PARAMETER_CUSTOM1,
+                  QDMI_DEVICE_JOB_PARAMETER_CUSTOM5)) {
     return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (param != QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT &&
+      param != QDMI_DEVICE_JOB_PARAMETER_PROGRAM &&
+      param != QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM) {
+    return QDMI_ERROR_NOTSUPPORTED;
+  }
+  if (value == nullptr) {
+    return QDMI_SUCCESS;
   }
   if (job->status != QDMI_JOB_STATUS_CREATED) {
     return QDMI_ERROR_BADSTATE;
   }
-  if (value == nullptr) {
-    return (param == QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT ||
-            param == QDMI_DEVICE_JOB_PARAMETER_PROGRAM ||
-            param == QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM)
-               ? QDMI_SUCCESS
-               : QDMI_ERROR_NOTSUPPORTED;
-  }
-
   switch (param) {
   case QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT: {
-    const auto format = *static_cast<const QDMI_Program_Format *>(value);
+    if (size != sizeof(QDMI_Program_Format)) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    QDMI_Program_Format format{};
+    std::memcpy(&format, value, sizeof(format));
     if (format != QDMI_PROGRAM_FORMAT_CUSTOM1) {
       return QDMI_ERROR_NOTSUPPORTED;
     }
     job->format = format;
     return QDMI_SUCCESS;
   }
-  case QDMI_DEVICE_JOB_PARAMETER_PROGRAM:
-    job->program.assign(static_cast<const char *>(value), size);
+  case QDMI_DEVICE_JOB_PARAMETER_PROGRAM: {
+    const auto text = parameter_string(size, value);
+    auto program = parse_object(text);
+    if (!program) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    std::optional<size_t> shots;
+    const auto rc = normalize_program(*program, job, shots);
+    if (rc != QDMI_SUCCESS) {
+      return rc;
+    }
+    auto serialized = program->dump();
+    job->program = std::move(serialized);
+    job->effective_shots = shots;
     return QDMI_SUCCESS;
-  case QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM:
-    job->num_shots = *static_cast<const size_t *>(value);
+  }
+  case QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM: {
+    if (size != sizeof(size_t)) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    size_t shots = 0;
+    std::memcpy(&shots, value, sizeof(shots));
+    if (shots == 0) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    // Prepare the complete update before changing the job (strong guarantee).
+    auto serialized = job->program;
+    if (!serialized.empty()) {
+      auto program = Json::parse(serialized);
+      program["payload"]["max_shots"] = shots;
+      serialized = program.dump();
+    }
+    job->program = std::move(serialized);
+    job->shots_override = shots;
+    job->effective_shots = shots;
     return QDMI_SUCCESS;
+  }
   default:
     return QDMI_ERROR_NOTSUPPORTED;
   }
 }
+PCVL_CATCH_ERRORS
 
 int PCVL_QDMI_device_job_query_property(PCVL_QDMI_Device_Job job,
-                                      const QDMI_Device_Job_Property prop,
-                                      const size_t size, void *value,
-                                      size_t *size_ret) {
+                                        QDMI_Device_Job_Property prop,
+                                        size_t size, void *value,
+                                        size_t *size_ret) try {
   if (job == nullptr || (value != nullptr && size == 0) ||
-      (prop >= QDMI_DEVICE_JOB_PROPERTY_MAX &&
-       prop != QDMI_DEVICE_JOB_PROPERTY_CUSTOM1 &&
-       prop != QDMI_DEVICE_JOB_PROPERTY_CUSTOM2 &&
-       prop != QDMI_DEVICE_JOB_PROPERTY_CUSTOM3 &&
-       prop != QDMI_DEVICE_JOB_PROPERTY_CUSTOM4 &&
-       prop != QDMI_DEVICE_JOB_PROPERTY_CUSTOM5)) {
+      !valid_enum(prop, QDMI_DEVICE_JOB_PROPERTY_MAX,
+                  QDMI_DEVICE_JOB_PROPERTY_CUSTOM1,
+                  QDMI_DEVICE_JOB_PROPERTY_CUSTOM5)) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-
   switch (prop) {
   case QDMI_DEVICE_JOB_PROPERTY_ID:
-    return copy_string_result(job->job_id, size, value, size_ret);
+    if (job->job_id.empty() && (value != nullptr || size_ret != nullptr)) {
+      return QDMI_ERROR_BADSTATE;
+    }
+    return copy_string(job->job_id, size, value, size_ret);
   case QDMI_DEVICE_JOB_PROPERTY_PROGRAMFORMAT:
-    if (size_ret != nullptr) {
-      *size_ret = sizeof(QDMI_Program_Format);
-    }
-    if (value == nullptr) {
-      return QDMI_SUCCESS;
-    }
-    if (size < sizeof(QDMI_Program_Format)) {
-      return QDMI_ERROR_INVALIDARGUMENT;
-    }
-    *static_cast<QDMI_Program_Format *>(value) = job->format;
-    return QDMI_SUCCESS;
+    return copy_scalar(job->format, size, value, size_ret);
   case QDMI_DEVICE_JOB_PROPERTY_PROGRAM:
     if (size_ret != nullptr) {
       *size_ret = job->program.size();
     }
-    if (value == nullptr) {
-      return QDMI_SUCCESS;
+    if (value != nullptr) {
+      if (size < job->program.size()) {
+        return QDMI_ERROR_INVALIDARGUMENT;
+      }
+      std::memcpy(value, job->program.data(), job->program.size());
     }
-    if (size < job->program.size()) {
-      return QDMI_ERROR_INVALIDARGUMENT;
-    }
-    std::memcpy(value, job->program.data(), job->program.size());
     return QDMI_SUCCESS;
   case QDMI_DEVICE_JOB_PROPERTY_SHOTSNUM:
-    if (size_ret != nullptr) {
-      *size_ret = sizeof(size_t);
+    if (!job->effective_shots) {
+      return (value == nullptr && size_ret == nullptr)
+                 ? QDMI_SUCCESS
+                 : QDMI_ERROR_NOTSUPPORTED;
     }
-    if (value == nullptr) {
-      return QDMI_SUCCESS;
-    }
-    if (size < sizeof(size_t)) {
-      return QDMI_ERROR_INVALIDARGUMENT;
-    }
-    *static_cast<size_t *>(value) = job->num_shots;
-    return QDMI_SUCCESS;
+    return copy_scalar(*job->effective_shots, size, value, size_ret);
   default:
     return QDMI_ERROR_NOTSUPPORTED;
   }
 }
+PCVL_CATCH_ERRORS
 
-int PCVL_QDMI_device_job_submit(PCVL_QDMI_Device_Job job) {
+int PCVL_QDMI_device_job_submit(PCVL_QDMI_Device_Job job) try {
   if (job == nullptr) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-  if (job->status != QDMI_JOB_STATUS_CREATED || job->session == nullptr) {
+  if (job->status != QDMI_JOB_STATUS_CREATED || job->program.empty()) {
     return QDMI_ERROR_BADSTATE;
   }
-  if (job->format != QDMI_PROGRAM_FORMAT_CUSTOM1 || job->program.empty() ||
-      job->session->base_url.empty()) {
-    return QDMI_ERROR_BADSTATE;
+  const auto response = request(job->session, "POST", "/api/job", job->program);
+  if (response.error != pcvl::TransportError::None ||
+      (response.status_code != 200 && response.status_code != 201 &&
+       response.status_code != 202)) {
+    return response_error(response);
   }
-
-  HttpResponse response;
-  const auto ok = http_request("POST", join_url(job->session->base_url, "/api/job"),
-                               job->session->token, job->program, response);
-  if (!ok) {
+  const auto object = parse_object(response.body);
+  const auto id = object ? json_string(*object, "job_id") : std::nullopt;
+  if (!id) {
     return QDMI_ERROR_FATAL;
   }
-  if (response.status_code == 401 || response.status_code == 403) {
-    return QDMI_ERROR_PERMISSIONDENIED;
-  }
-  if (response.status_code != 200) {
-    std::cerr << "Error submitting job: " << response.status_code << " " << response.body << std::endl;
-    return QDMI_ERROR_FATAL;
-  }
-
-  const auto job_id = extract_json_string(response.body, "job_id");
-  if (!job_id.has_value()) {
-    return QDMI_ERROR_FATAL;
-  }
-
-  job->job_id = *job_id;
+  job->job_id = *id;
   job->status = QDMI_JOB_STATUS_SUBMITTED;
-  PCVL_QDMI_set_device_status(QDMI_DEVICE_STATUS_BUSY);
   return QDMI_SUCCESS;
 }
+PCVL_CATCH_ERRORS
 
-int PCVL_QDMI_device_job_cancel(PCVL_QDMI_Device_Job job) {
-  if (job == nullptr) {
-    return QDMI_ERROR_INVALIDARGUMENT;
-  }
-  if (job->job_id.empty() || job->session == nullptr || job->session->base_url.empty()) {
-    return QDMI_ERROR_BADSTATE;
-  }
-
-  HttpResponse response;
-  const auto ok = http_request(
-      "POST", join_url(job->session->base_url, "/api/job/cancel/" + job->job_id),
-      job->session->token, std::nullopt, response);
-  if (!ok) {
-    return QDMI_ERROR_FATAL;
-  }
-  if (response.status_code == 401 || response.status_code == 403) {
-    return QDMI_ERROR_PERMISSIONDENIED;
-  }
-  if (response.status_code != 200) {
-    return QDMI_ERROR_FATAL;
-  }
-
-  job->status = QDMI_JOB_STATUS_CANCELED;
-  PCVL_QDMI_set_device_status(QDMI_DEVICE_STATUS_IDLE);
-  return QDMI_SUCCESS;
-}
-
-int PCVL_QDMI_device_job_check(PCVL_QDMI_Device_Job job, QDMI_Job_Status *status) {
+int PCVL_QDMI_device_job_check(PCVL_QDMI_Device_Job job,
+                               QDMI_Job_Status *status) try {
   if (job == nullptr || status == nullptr) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-  if (job->job_id.empty() || job->session == nullptr || job->session->base_url.empty()) {
-    return QDMI_ERROR_BADSTATE;
-  }
-
-  HttpResponse response;
-  const auto ok = http_request(
-      "GET", join_url(job->session->base_url, "/api/job/status/" + job->job_id),
-      job->session->token, std::nullopt, response);
-  if (!ok) {
-    return QDMI_ERROR_FATAL;
-  }
-  if (response.status_code == 401 || response.status_code == 403) {
-    return QDMI_ERROR_PERMISSIONDENIED;
-  }
-  if (response.status_code != 200) {
-    return QDMI_ERROR_FATAL;
-  }
-
-  const auto remote_status = extract_json_string(response.body, "status");
-  if (!remote_status.has_value()) {
-    return QDMI_ERROR_FATAL;
-  }
-  job->status = map_perceval_job_status(*remote_status);
-  if (job->status == QDMI_JOB_STATUS_DONE || job->status == QDMI_JOB_STATUS_FAILED ||
-      job->status == QDMI_JOB_STATUS_CANCELED) {
-    PCVL_QDMI_set_device_status(QDMI_DEVICE_STATUS_IDLE);
-  }
-  *status = job->status;
-  return QDMI_SUCCESS;
+  return check_job(job, status);
 }
+PCVL_CATCH_ERRORS
 
-int PCVL_QDMI_device_job_wait(PCVL_QDMI_Device_Job job, const size_t timeout) {
+int PCVL_QDMI_device_job_wait(PCVL_QDMI_Device_Job job, size_t timeout) try {
   if (job == nullptr) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-
-  const auto deadline = time(nullptr) + static_cast<time_t>(timeout);
-  while (true) {
-    QDMI_Job_Status status = QDMI_JOB_STATUS_CREATED;
-    const auto rc = PCVL_QDMI_device_job_check(job, &status);
-    if (rc != QDMI_SUCCESS) {
-      return rc;
-    }
-    if (status == QDMI_JOB_STATUS_DONE || status == QDMI_JOB_STATUS_FAILED ||
-        status == QDMI_JOB_STATUS_CANCELED) {
-      return QDMI_SUCCESS;
-    }
-    if (timeout > 0 && time(nullptr) >= deadline) {
-      return QDMI_ERROR_TIMEOUT;
-    }
-    std::this_thread::sleep_for(std::chrono::seconds(1));
+  if (job->status == QDMI_JOB_STATUS_CREATED) {
+    return QDMI_ERROR_BADSTATE;
   }
+  const auto deadline =
+      timeout == 0
+          ? std::nullopt
+          : std::optional{deadline_after(*job->session->runtime, timeout)};
+  return poll_until_terminal(job, deadline);
 }
+PCVL_CATCH_ERRORS
+
+int PCVL_QDMI_device_job_cancel(PCVL_QDMI_Device_Job job) try {
+  if (job == nullptr) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (job->status == QDMI_JOB_STATUS_DONE ||
+      job->status == QDMI_JOB_STATUS_FAILED) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (job->status == QDMI_JOB_STATUS_CANCELED) {
+    return QDMI_SUCCESS;
+  }
+  if (job->status == QDMI_JOB_STATUS_CREATED) {
+    return QDMI_ERROR_BADSTATE;
+  }
+  auto &runtime = *job->session->runtime;
+  const auto deadline = deadline_after(runtime, 10);
+  const auto response =
+      request(job->session, "POST",
+              "/api/job/cancel/" + encode_path_segment(job->job_id),
+              std::nullopt, remaining(runtime, deadline));
+  if (runtime.now() >= deadline) {
+    return QDMI_ERROR_TIMEOUT;
+  }
+  if (response.error != pcvl::TransportError::None ||
+      (response.status_code != 200 && response.status_code != 202 &&
+       response.status_code != 204)) {
+    return response_error(response);
+  }
+  const auto rc = poll_until_terminal(job, deadline);
+  if (rc != QDMI_SUCCESS) {
+    return rc;
+  }
+  if (job->status == QDMI_JOB_STATUS_DONE) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  return job->status == QDMI_JOB_STATUS_CANCELED ? QDMI_SUCCESS
+                                                 : QDMI_ERROR_FATAL;
+}
+PCVL_CATCH_ERRORS
 
 int PCVL_QDMI_device_job_get_results(PCVL_QDMI_Device_Job job,
-                                   QDMI_Job_Result result, const size_t size,
-                                   void *data, size_t *size_ret) {
-  if (job == nullptr || (data != nullptr && size == 0) ||
-      (result >= QDMI_JOB_RESULT_MAX && result != QDMI_JOB_RESULT_CUSTOM1 &&
-       result != QDMI_JOB_RESULT_CUSTOM2 && result != QDMI_JOB_RESULT_CUSTOM3 &&
-       result != QDMI_JOB_RESULT_CUSTOM4 && result != QDMI_JOB_RESULT_CUSTOM5)) {
+                                     QDMI_Job_Result result, size_t size,
+                                     void *data, size_t *size_ret) try {
+  if (job == nullptr ||
+      !valid_enum(result, QDMI_JOB_RESULT_MAX, QDMI_JOB_RESULT_CUSTOM1,
+                  QDMI_JOB_RESULT_CUSTOM5)) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-  if (job->status != QDMI_JOB_STATUS_DONE) {
-    return QDMI_ERROR_BADSTATE;
-  }
-  if (job->session == nullptr || job->session->base_url.empty()) {
-    return QDMI_ERROR_BADSTATE;
-  }
-
-  if (job->raw_result_response.empty()) {
-    HttpResponse response;
-    const auto ok = http_request(
-        "GET", join_url(job->session->base_url, "/api/job/result/" + job->job_id),
-        job->session->token, std::nullopt, response);
-    if (!ok) {
-      return QDMI_ERROR_FATAL;
-    }
-    if (response.status_code == 401 || response.status_code == 403) {
-      return QDMI_ERROR_PERMISSIONDENIED;
-    }
-    if (response.status_code != 200) {
-      return QDMI_ERROR_FATAL;
-    }
-    job->raw_result_response = std::move(response.body);
-    const auto extracted = extract_json_string(job->raw_result_response, "results");
-    if (extracted.has_value()) {
-      job->serialized_results = *extracted;
-    }
-  }
-
-  switch (result) {
-  case QDMI_JOB_RESULT_CUSTOM1:
-    return copy_string_result(job->raw_result_response, size, data, size_ret);
-  case QDMI_JOB_RESULT_CUSTOM2:
-    return copy_string_result(job->serialized_results, size, data, size_ret);
-  default:
+  const bool converted = standard_result(result);
+  if (!converted && result != QDMI_JOB_RESULT_CUSTOM1 &&
+      result != QDMI_JOB_RESULT_CUSTOM2) {
     return QDMI_ERROR_NOTSUPPORTED;
   }
-}
-
-int PCVL_QDMI_device_session_query_device_property(PCVL_QDMI_Device_Session session,
-                                                 const QDMI_Device_Property prop,
-                                                 const size_t size, void *value,
-                                                 size_t *size_ret) {
-  if (session == nullptr || (value != nullptr && size == 0) ||
-      (prop >= QDMI_DEVICE_PROPERTY_MAX &&
-       prop != QDMI_DEVICE_PROPERTY_CUSTOM1 &&
-       prop != QDMI_DEVICE_PROPERTY_CUSTOM2 &&
-       prop != QDMI_DEVICE_PROPERTY_CUSTOM3 &&
-       prop != QDMI_DEVICE_PROPERTY_CUSTOM4 &&
-       prop != QDMI_DEVICE_PROPERTY_CUSTOM5)) {
+  if (data == nullptr && size_ret == nullptr) {
+    return QDMI_SUCCESS;
+  }
+  QDMI_Job_Status status{};
+  const auto rc = check_job(job, &status);
+  if (rc != QDMI_SUCCESS) {
+    return rc;
+  }
+  if (status != QDMI_JOB_STATUS_DONE) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-  if (session->status != PCVL_QDMI_DEVICE_SESSION_STATUS::INITIALIZED) {
+  if (converted && !job->profile) {
+    const auto profile_rc = ensure_profile(job->session);
+    if (profile_rc != QDMI_SUCCESS) {
+      return profile_rc;
+    }
+    job->profile = job->session->profile;
+  }
+  if (const auto cached = job->converted_results.find(result);
+      converted && cached != job->converted_results.end()) {
+    return copy_array<std::byte>(cached->second, size, data, size_ret);
+  }
+  const bool incompatible_raw = result == QDMI_JOB_RESULT_CUSTOM2 &&
+                                job->result_response &&
+                                !json_string(*job->result_response, "results");
+  if (!job->result_response || incompatible_raw ||
+      (converted && job->refresh_conversion)) {
+    auto response =
+        request(job->session, "GET",
+                "/api/job/result/" + encode_path_segment(job->job_id));
+    if (response.error != pcvl::TransportError::None ||
+        response.status_code != 200) {
+      return response_error(response);
+    }
+    auto object = parse_object(response.body);
+    if (!object || (result == QDMI_JOB_RESULT_CUSTOM2 &&
+                    !json_string(*object, "results"))) {
+      return QDMI_ERROR_FATAL;
+    }
+    job->result_response = std::move(*object);
+    job->raw_result_response = std::move(response.body);
+    job->converted_results.clear();
+    job->refresh_conversion = false;
+  }
+  if (result == QDMI_JOB_RESULT_CUSTOM1) {
+    return copy_string(job->raw_result_response, size, data, size_ret);
+  }
+  if (converted) {
+    std::vector<std::byte> output;
+    const auto conversion_rc = pcvl::convert_result(
+        *job->result_response, *job->profile, result, output);
+    if (conversion_rc != QDMI_SUCCESS) {
+      if (conversion_rc == QDMI_ERROR_FATAL) {
+        // Keep the valid raw JSON available to CUSTOM1/2. Only a subsequent
+        // conversion fetches a replacement, so callers can inspect the error.
+        job->refresh_conversion = true;
+        job->converted_results.clear();
+      }
+      return conversion_rc;
+    }
+    auto [it, inserted] =
+        job->converted_results.emplace(result, std::move(output));
+    (void)inserted;
+    return copy_array<std::byte>(it->second, size, data, size_ret);
+  }
+  const auto serialized = json_string(*job->result_response, "results");
+  if (!serialized) {
+    return QDMI_ERROR_FATAL;
+  }
+  return copy_string(*serialized, size, data, size_ret);
+}
+PCVL_CATCH_ERRORS
+
+int PCVL_QDMI_device_session_query_device_property(
+    PCVL_QDMI_Device_Session session, QDMI_Device_Property prop, size_t size,
+    void *value, size_t *size_ret) try {
+  if (session == nullptr || !valid_property(prop)) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (session->status != SessionStatus::Initialized) {
     return QDMI_ERROR_BADSTATE;
   }
-
-  if (prop == QDMI_DEVICE_PROPERTY_NAME) {
-    return copy_string_result(session->platform_name.empty() ? "Perceval RPC device"
-                                                             : session->platform_name,
-                              size, value, size_ret);
+  if (!supported_property(prop)) {
+    return QDMI_ERROR_NOTSUPPORTED;
   }
-  if (prop == QDMI_DEVICE_PROPERTY_VERSION) {
-    return copy_string_result(PCVL_QDMI_DEVICE_VERSION, size, value, size_ret);
+  if (value == nullptr && size_ret == nullptr) {
+    return QDMI_SUCCESS;
   }
-  if (prop == QDMI_DEVICE_PROPERTY_LIBRARYVERSION) {
-    return copy_string_result(QDMI_VERSION, size, value, size_ret);
-  }
-  if (prop == QDMI_DEVICE_PROPERTY_STATUS) {
-    if (const auto rc = ensure_platform_details_loaded(session);
-        rc != QDMI_SUCCESS && rc != QDMI_ERROR_BADSTATE) {
-      return rc;
-    }
-    if (size_ret != nullptr) {
-      *size_ret = sizeof(QDMI_Device_Status);
-    }
+  switch (prop) {
+  case QDMI_DEVICE_PROPERTY_NAME:
+    return copy_string(session->platform_name, size, value, size_ret);
+  case QDMI_DEVICE_PROPERTY_VERSION:
+    return copy_string(PCVL_QDMI_DEVICE_VERSION, size, value, size_ret);
+  case QDMI_DEVICE_PROPERTY_LIBRARYVERSION:
+    return copy_string(QDMI_VERSION, size, value, size_ret);
+  case QDMI_DEVICE_PROPERTY_SUPPORTEDPROGRAMFORMATS:
+    return copy_scalar(QDMI_PROGRAM_FORMAT_CUSTOM1, size, value, size_ret);
+  case QDMI_DEVICE_PROPERTY_STATUS: {
     if (value == nullptr) {
-      return QDMI_SUCCESS;
+      return copy_scalar(QDMI_DEVICE_STATUS_OFFLINE, size, value, size_ret);
     }
     if (size < sizeof(QDMI_Device_Status)) {
       return QDMI_ERROR_INVALIDARGUMENT;
     }
-    *static_cast<QDMI_Device_Status *>(value) = PCVL_QDMI_get_device_state()->status;
-    return QDMI_SUCCESS;
+    const auto rc = load_platform(session, true);
+    if (rc != QDMI_SUCCESS) {
+      return rc;
+    }
+    const auto remote = json_string(*session->platform_details, "status");
+    const auto mapped = remote ? platform_status(*remote) : std::nullopt;
+    if (!mapped) {
+      return QDMI_ERROR_FATAL;
+    }
+    return copy_scalar(*mapped, size, value, size_ret);
   }
-  if (prop == QDMI_DEVICE_PROPERTY_SUPPORTEDPROGRAMFORMATS) {
-    if (size_ret != nullptr) {
-      *size_ret = SUPPORTED_PROGRAM_FORMATS.size() * sizeof(QDMI_Program_Format);
-    }
-    if (value == nullptr) {
-      return QDMI_SUCCESS;
-    }
-    if (size < SUPPORTED_PROGRAM_FORMATS.size() * sizeof(QDMI_Program_Format)) {
-      return QDMI_ERROR_INVALIDARGUMENT;
-    }
-    std::memcpy(value, SUPPORTED_PROGRAM_FORMATS.data(),
-                SUPPORTED_PROGRAM_FORMATS.size() * sizeof(QDMI_Program_Format));
-    return QDMI_SUCCESS;
+  default:
+    break;
   }
-
-  const auto rc = ensure_platform_details_loaded(session);
+  if (topology_property(prop)) {
+    const auto rc = ensure_topology(session);
+    if (rc != QDMI_SUCCESS) {
+      return rc;
+    }
+    switch (prop) {
+    case QDMI_DEVICE_PROPERTY_QUBITSNUM:
+      return copy_scalar(session->sites.size(), size, value, size_ret);
+    case QDMI_DEVICE_PROPERTY_SITES: {
+      std::vector<PCVL_QDMI_Site> handles;
+      for (const auto &site : session->sites) {
+        handles.push_back(site.get());
+      }
+      return copy_array<PCVL_QDMI_Site>(handles, size, value, size_ret);
+    }
+    case QDMI_DEVICE_PROPERTY_OPERATIONS: {
+      std::vector<PCVL_QDMI_Operation> handles;
+      for (const auto &operation : session->operations) {
+        handles.push_back(operation.get());
+      }
+      return copy_array<PCVL_QDMI_Operation>(handles, size, value, size_ret);
+    }
+    case QDMI_DEVICE_PROPERTY_COUPLINGMAP: {
+      std::set<std::pair<size_t, size_t>> pairs;
+      for (const auto &operation : session->profile->operations) {
+        if (operation.qubits_num == 2) {
+          for (const auto &tuple : operation.sites) {
+            pairs.emplace(tuple[0], tuple[1]);
+          }
+        }
+      }
+      std::vector<PCVL_QDMI_Site> handles;
+      for (const auto &[first, second] : pairs) {
+        handles.push_back(site_index(session, first));
+        handles.push_back(site_index(session, second));
+      }
+      return copy_array<PCVL_QDMI_Site>(handles, size, value, size_ret);
+    }
+    case QDMI_DEVICE_PROPERTY_DURATIONUNIT:
+      return session->profile->duration_unit
+                 ? copy_string(*session->profile->duration_unit, size, value,
+                               size_ret)
+                 : QDMI_ERROR_NOTSUPPORTED;
+    case QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR:
+      return session->profile->duration_unit
+                 ? copy_scalar(session->profile->duration_scale_factor, size,
+                               value, size_ret)
+                 : QDMI_ERROR_NOTSUPPORTED;
+    default:
+      return QDMI_ERROR_NOTSUPPORTED;
+    }
+  }
+  const auto rc = load_platform(session, false);
   if (rc != QDMI_SUCCESS) {
     return rc;
   }
+  const auto &details = *session->platform_details;
+  const Json *selected = nullptr;
   switch (prop) {
   case QDMI_DEVICE_PROPERTY_CUSTOM1:
-    return copy_string_result(session->specs_payload, size, value, size_ret);
+    if (details.contains("specs")) {
+      selected = &details["specs"];
+    }
+    break;
   case QDMI_DEVICE_PROPERTY_CUSTOM2:
-    return copy_string_result(session->perfs_payload, size, value, size_ret);
+    if (details.contains("perfs")) {
+      selected = &details["perfs"];
+    }
+    break;
   case QDMI_DEVICE_PROPERTY_CUSTOM3:
-    return copy_string_result(session->platform_details_raw, size, value, size_ret);
+    return copy_string(session->platform_details_raw, size, value, size_ret);
   case QDMI_DEVICE_PROPERTY_CUSTOM4:
-    return copy_string_result(session->specific_circuit_payload, size, value,
-                              size_ret);
   case QDMI_DEVICE_PROPERTY_CUSTOM5:
-    return copy_string_result(session->architecture_payload, size, value, size_ret);
+    if (details.contains("specs") && details["specs"].is_object()) {
+      const auto *key = prop == QDMI_DEVICE_PROPERTY_CUSTOM4
+                            ? "specific_circuit"
+                            : "architecture";
+      if (details["specs"].contains(key)) {
+        selected = &details["specs"][key];
+      }
+    }
+    break;
+  default:
+    return QDMI_ERROR_NOTSUPPORTED;
+  }
+  if (selected == nullptr || selected->is_null()) {
+    return QDMI_ERROR_NOTSUPPORTED;
+  }
+  return copy_string(selected->dump(), size, value, size_ret);
+}
+PCVL_CATCH_ERRORS
+
+int PCVL_QDMI_device_session_query_site_property(
+    PCVL_QDMI_Device_Session session, PCVL_QDMI_Site site,
+    QDMI_Site_Property prop, size_t size, void *value, size_t *size_ret) try {
+  if (session == nullptr || site == nullptr ||
+      !valid_enum(prop, QDMI_SITE_PROPERTY_MAX, QDMI_SITE_PROPERTY_CUSTOM1,
+                  QDMI_SITE_PROPERTY_CUSTOM5)) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (session->status != SessionStatus::Initialized) {
+    return QDMI_ERROR_BADSTATE;
+  }
+  const auto owned = find_site(session, site);
+  if (owned == nullptr) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  switch (prop) {
+  case QDMI_SITE_PROPERTY_INDEX:
+    return copy_scalar(owned->qubit.index, size, value, size_ret);
+  case QDMI_SITE_PROPERTY_ISZONE:
+    return copy_scalar(false, size, value, size_ret);
+  case QDMI_SITE_PROPERTY_CUSTOM1:
+    return copy_array<size_t>(owned->qubit.modes, size, value, size_ret);
   default:
     return QDMI_ERROR_NOTSUPPORTED;
   }
 }
-
-int PCVL_QDMI_device_session_query_site_property(PCVL_QDMI_Device_Session session,
-                                               PCVL_QDMI_Site site,
-                                               const QDMI_Site_Property prop,
-                                               const size_t size, void *value,
-                                               size_t *size_ret) {
-  static_cast<void>(session);
-  static_cast<void>(site);
-  static_cast<void>(prop);
-  static_cast<void>(size);
-  static_cast<void>(value);
-  static_cast<void>(size_ret);
-  return QDMI_ERROR_NOTSUPPORTED;
-}
+PCVL_CATCH_ERRORS
 
 int PCVL_QDMI_device_session_query_operation_property(
     PCVL_QDMI_Device_Session session, PCVL_QDMI_Operation operation,
-    const size_t num_sites, const PCVL_QDMI_Site *sites, const size_t num_params,
-    const double *params, const QDMI_Operation_Property prop, const size_t size,
-    void *value, size_t *size_ret) {
-  static_cast<void>(session);
-  static_cast<void>(operation);
-  static_cast<void>(num_sites);
-  static_cast<void>(sites);
-  static_cast<void>(num_params);
-  static_cast<void>(params);
-  static_cast<void>(prop);
-  static_cast<void>(size);
-  static_cast<void>(value);
-  static_cast<void>(size_ret);
-  return QDMI_ERROR_NOTSUPPORTED;
+    size_t num_sites, const PCVL_QDMI_Site *sites, size_t num_params,
+    const double *params, QDMI_Operation_Property prop, size_t size,
+    void *value, size_t *size_ret) try {
+  if (session == nullptr || operation == nullptr ||
+      !valid_enum(prop, QDMI_OPERATION_PROPERTY_MAX,
+                  QDMI_OPERATION_PROPERTY_CUSTOM1,
+                  QDMI_OPERATION_PROPERTY_CUSTOM5)) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (session->status != SessionStatus::Initialized) {
+    return QDMI_ERROR_BADSTATE;
+  }
+  const auto owned = find_operation(session, operation);
+  if (owned == nullptr) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  const auto &description = owned->operation;
+  if (sites != nullptr) {
+    if (num_sites != description.qubits_num) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    std::vector<size_t> tuple;
+    std::set<size_t> unique;
+    for (size_t i = 0; i < num_sites; ++i) {
+      const auto site = find_site(session, sites[i]);
+      if (site == nullptr || !unique.insert(site->qubit.index).second) {
+        return QDMI_ERROR_INVALIDARGUMENT;
+      }
+      tuple.push_back(site->qubit.index);
+    }
+    if (std::find(description.sites.begin(), description.sites.end(), tuple) ==
+        description.sites.end()) {
+      return QDMI_ERROR_NOTSUPPORTED;
+    }
+  }
+  if (params != nullptr) {
+    if (num_params != description.parameters_num) {
+      return QDMI_ERROR_INVALIDARGUMENT;
+    }
+    for (size_t i = 0; i < num_params; ++i) {
+      if (!std::isfinite(params[i])) {
+        return QDMI_ERROR_INVALIDARGUMENT;
+      }
+    }
+  }
+  switch (prop) {
+  case QDMI_OPERATION_PROPERTY_NAME:
+    return copy_string(description.name, size, value, size_ret);
+  case QDMI_OPERATION_PROPERTY_QUBITSNUM:
+    return copy_scalar(description.qubits_num, size, value, size_ret);
+  case QDMI_OPERATION_PROPERTY_PARAMETERSNUM:
+    return copy_scalar(description.parameters_num, size, value, size_ret);
+  case QDMI_OPERATION_PROPERTY_ISZONED:
+    return copy_scalar(false, size, value, size_ret);
+  case QDMI_OPERATION_PROPERTY_FIDELITY:
+    return description.fidelity
+               ? copy_scalar(*description.fidelity, size, value, size_ret)
+               : QDMI_ERROR_NOTSUPPORTED;
+  case QDMI_OPERATION_PROPERTY_DURATION:
+    return description.duration
+               ? copy_scalar(*description.duration, size, value, size_ret)
+               : QDMI_ERROR_NOTSUPPORTED;
+  case QDMI_OPERATION_PROPERTY_SITES: {
+    std::vector<PCVL_QDMI_Site> handles;
+    for (const auto &tuple : description.sites) {
+      for (const auto index : tuple) {
+        handles.push_back(site_index(session, index));
+      }
+    }
+    return copy_array<PCVL_QDMI_Site>(handles, size, value, size_ret);
+  }
+  default:
+    return QDMI_ERROR_NOTSUPPORTED;
+  }
 }
+PCVL_CATCH_ERRORS
+
+#undef PCVL_CATCH_ERRORS

@@ -19,58 +19,70 @@
 # Non-Functional Tests
 # ------------------------------------------------------------------------------
 
-generate_device_defs_executable(${QDMI_PREFIX} TARGET ${QDMI_TARGET_NAME})
+if(BUILD_QDMI_PERCEVAL_TESTS)
+  generate_device_defs_executable(${QDMI_PREFIX} TARGET ${QDMI_TARGET_NAME})
 
-# ------------------------------------------------------------------------------
-# Functional Tests
-# ------------------------------------------------------------------------------
+  # ------------------------------------------------------------------------------
+  # Functional Tests
+  # ------------------------------------------------------------------------------
 
-set(QDMI_TEST_TARGET_NAME "${QDMI_TARGET_NAME}-test")
+  set(QDMI_TEST_TARGET_NAME "${QDMI_TARGET_NAME}-test")
 
-# create an executable in which the tests will be stored
-add_executable(${QDMI_TEST_TARGET_NAME} test_perceval_device.cpp)
+  find_package(CURL 7.62 REQUIRED)
+  find_package(ZLIB REQUIRED)
 
-# link the Google test infrastructure to the test executable.
-target_link_libraries(
-  ${QDMI_TEST_TARGET_NAME}
-  PRIVATE GTest::gtest_main qdmi::qdmi ${QDMI_TARGET_NAME}
-          qdmi::qdmi_project_warnings)
-target_include_directories(${QDMI_TEST_TARGET_NAME}
-                           PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  # Compile the protocol compatibility helper with simulated curl calls in an
+  # isolated executable. This never changes the shared library's public ABI.
+  add_executable(qdmi-perceval-runtime-test test_runtime_compat.cpp)
+  target_compile_features(qdmi-perceval-runtime-test PRIVATE cxx_std_20)
+  target_link_libraries(qdmi-perceval-runtime-test
+                        PRIVATE GTest::gtest_main CURL::libcurl
+                                qdmi::qdmi_project_warnings)
+  gtest_discover_tests(qdmi-perceval-runtime-test
+                       WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+                       PROPERTIES LABELS "offline;runtime"
+                       DISCOVERY_TIMEOUT 60)
 
-# set c++ standard
-target_compile_features(${QDMI_TEST_TARGET_NAME} PRIVATE cxx_std_20)
+  # Compile a private copy so the fake runtime hook never becomes public ABI.
+  # The symbol-definition executable above continues to link the production library.
+  add_library(${QDMI_TARGET_NAME}-test-implementation STATIC
+              ${PROJECT_SOURCE_DIR}/src/perceval_device.cpp
+              ${PROJECT_SOURCE_DIR}/src/photonic_model.cpp
+              ${PROJECT_SOURCE_DIR}/src/result_conversion.cpp
+              ${PROJECT_SOURCE_DIR}/src/runtime.cpp)
+  get_target_property(qdmi_library_VERSION qdmi::qdmi VERSION)
+  target_compile_definitions(
+    ${QDMI_TARGET_NAME}-test-implementation
+    PUBLIC PCVL_QDMI_TESTING PCVL_QDMI_STATIC_DEFINE
+    PRIVATE QDMI_VERSION="${qdmi_library_VERSION}"
+            PCVL_QDMI_DEVICE_VERSION="${PROJECT_VERSION}")
+  target_compile_features(${QDMI_TARGET_NAME}-test-implementation PUBLIC cxx_std_20)
+  target_include_directories(
+    ${QDMI_TARGET_NAME}-test-implementation
+    PUBLIC ${PROJECT_SOURCE_DIR}/src
+           $<TARGET_PROPERTY:${QDMI_TARGET_NAME},INTERFACE_INCLUDE_DIRECTORIES>)
+  target_link_libraries(
+    ${QDMI_TARGET_NAME}-test-implementation
+    PRIVATE qdmi::qdmi CURL::libcurl ZLIB::ZLIB nlohmann_json::nlohmann_json
+            qdmi::qdmi_project_warnings)
+  if(ENABLE_COVERAGE)
+    target_link_libraries(${QDMI_TARGET_NAME}-test-implementation
+                          PRIVATE qdmi::qdmi_coverage_flags)
+  endif()
 
-add_dependencies(${QDMI_TEST_TARGET_NAME} qdmi_test_pcvl_device_defs)
-
-if(WIN32)
-  # On Windows, copy the DLL to the test executable directory
-  add_custom_command(
-    TARGET ${QDMI_TEST_TARGET_NAME}
-    POST_BUILD
-    COMMAND
-      ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:${QDMI_TARGET_NAME}>
-      $<TARGET_FILE_DIR:${QDMI_TEST_TARGET_NAME}>
-    COMMENT "Copying ${QDMI_TARGET_NAME} DLL to test directory")
-
-  # Add the directory containing the DLL to the test's PATH environment
-  set(DLL_PATH "$<TARGET_FILE_DIR:${QDMI_TARGET_NAME}>")
-
-  gtest_discover_tests(
+  add_executable(${QDMI_TEST_TARGET_NAME} test_perceval_device.cpp
+                 test_photonic_device.cpp test_result_conversion.cpp)
+  target_link_libraries(
     ${QDMI_TEST_TARGET_NAME}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY
-               "${CMAKE_CURRENT_BINARY_DIR}"
-               ENVIRONMENT
-               "PATH=${DLL_PATH};$ENV{PATH}"
-               DISCOVERY_TIMEOUT
-               60
-               DISCOVERY_MODE
-               PRE_TEST)
-else()
+    PRIVATE GTest::gtest_main ${QDMI_TARGET_NAME}-test-implementation
+            nlohmann_json::nlohmann_json ZLIB::ZLIB qdmi::qdmi_project_warnings)
+  add_dependencies(${QDMI_TEST_TARGET_NAME} qdmi_test_pcvl_device_defs)
+
   gtest_discover_tests(
     ${QDMI_TEST_TARGET_NAME}
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
                DISCOVERY_TIMEOUT 60)
 endif()
+
+include(driver_tests.cmake)

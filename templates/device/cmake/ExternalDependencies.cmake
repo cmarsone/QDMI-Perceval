@@ -20,28 +20,50 @@ include(CMakeDependentOption)
 set(FETCH_PACKAGES "")
 
 if(TARGET qdmi::qdmi)
-  message(STATUS "[qdmi][template] QDMI is already available.")
+  message(STATUS "[qdmi-perceval] Reusing the parent-provided QDMI target")
 else()
-  message(STATUS "[qdmi][template] QDMI will be included via FetchContent")
-  # cmake-format: off
-  set(QDMI_VERSION 1.3.0
-          CACHE STRING "QDMI version")
-  set(QDMI_REV "develop"
-          CACHE STRING "QDMI identifier (tag, branch or commit hash)")
-  set(QDMI_REPO_OWNER "Munich-Quantum-Software-Stack"
-          CACHE STRING "QDMI repository owner (change when using a fork)")
-  set(QDMI_INSTALL
-      OFF
-      CACHE BOOL "Generate installation instructions for QDMI")
-  # cmake-format: on
-  FetchContent_Declare(
-    qdmi
-    GIT_REPOSITORY https://github.com/${QDMI_REPO_OWNER}/qdmi.git
-    GIT_TAG ${QDMI_REV}
-    FIND_PACKAGE_ARGS ${QDMI_VERSION})
+  # This 1.3.0-dev revision is the API baseline used by the adapter. Do not
+  # silently replace it with an installed release or a moving develop branch.
+  set(PCVL_QDMI_SOURCE_URL
+      "https://github.com/Munich-Quantum-Software-Stack/QDMI/archive/1bc79f040ca57b31c8526cc9425478f8ceb632fe.tar.gz"
+      CACHE STRING "Explicit QDMI source archive override")
+  set(PCVL_QDMI_SOURCE_SHA256
+      "e31f9f6402843ea35c004bccbc4f0a4fa8af3e6c32d4a03dc3285556a23819f2"
+      CACHE STRING "SHA256 of the explicitly selected QDMI source archive")
+  if(NOT PCVL_QDMI_SOURCE_URL OR NOT PCVL_QDMI_SOURCE_SHA256)
+    message(FATAL_ERROR "QDMI source archive and SHA256 must both be provided")
+  endif()
+  set(QDMI_INSTALL OFF)
+  set(BUILD_QDMI_TESTS OFF)
+  set(BUILD_QDMI_DOCS OFF)
+  set(BUILD_QDMI_EXAMPLES OFF)
+  set(BUILD_QDMI_TEMPLATES OFF)
+  function(pcvl_declare_pinned_qdmi)
+    # Even a caller's global ALWAYS setting must not introduce an implicit,
+    # potentially ABI-incompatible find_package for this dependency.
+    set(FETCHCONTENT_TRY_FIND_PACKAGE_MODE NEVER)
+    FetchContent_Declare(
+      qdmi
+      URL "${PCVL_QDMI_SOURCE_URL}"
+      URL_HASH "SHA256=${PCVL_QDMI_SOURCE_SHA256}")
+  endfunction()
+  pcvl_declare_pinned_qdmi()
   list(APPEND FETCH_PACKAGES qdmi)
-  message(
-    STATUS "[qdmi][template] QDMI will be included via FetchContent - done")
+endif()
+
+if(NOT TARGET nlohmann_json::nlohmann_json)
+  find_package(nlohmann_json 3.12.0 EXACT CONFIG QUIET)
+  if(NOT nlohmann_json_FOUND)
+    set(JSON_BuildTests OFF)
+    set(JSON_Install OFF)
+    FetchContent_Declare(
+      nlohmann_json
+      URL https://github.com/nlohmann/json/archive/refs/tags/v3.12.0.tar.gz
+      URL_HASH
+        SHA256=4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187
+    )
+    list(APPEND FETCH_PACKAGES nlohmann_json)
+  endif()
 endif()
 
 if(BUILD_QDMI_PERCEVAL_TESTS)

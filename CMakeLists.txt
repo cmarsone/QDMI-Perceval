@@ -63,6 +63,8 @@ option(BUILD_QDMI_EXAMPLES "Also build examples for the QDMI project"
 option(BUILD_QDMI_DOCS "Also build documentation for the QDMI project" OFF)
 option(BUILD_QDMI_TEMPLATES "Also build templates for the QDMI project"
        ${QDMI_MASTER_PROJECT})
+option(BUILD_QDMI_PERCEVAL_CLOUD_TESTS
+       "Build the explicitly opt-in Perceval cloud integration test" OFF)
 
 # Generate compile_commands.json to make it easier to work with clang-based
 # tools
@@ -161,14 +163,19 @@ if(BUILD_QDMI_EXAMPLES OR BUILD_QDMI_TESTS)
 endif()
 
 # add templates
-if(BUILD_QDMI_TEMPLATES OR BUILD_QDMI_TESTS)
+if(BUILD_QDMI_TEMPLATES OR BUILD_QDMI_TESTS OR
+   (QDMI_MASTER_PROJECT AND
+    (BUILD_QDMI_PERCEVAL_TESTS OR BUILD_QDMI_PERCEVAL_CLOUD_TESTS)))
   set(BUILD_QDMI_PERCEVAL_EXAMPLES
       ${BUILD_QDMI_EXAMPLES}
-      CACHE BOOL "Build examples for qdmi-perceval" FORCE)
+      CACHE BOOL "Build examples for qdmi-perceval")
   # if testing is enabled, also enable building the tests in the templates
   set(BUILD_QDMI_PERCEVAL_TESTS
       ${BUILD_QDMI_TESTS}
-      CACHE BOOL "Build tests for qdmi-perceval" FORCE)
+      CACHE BOOL "Build tests for qdmi-perceval")
+  if(BUILD_QDMI_PERCEVAL_TESTS OR BUILD_QDMI_PERCEVAL_CLOUD_TESTS)
+    enable_testing()
+  endif()
   add_subdirectory(templates)
 endif()
 

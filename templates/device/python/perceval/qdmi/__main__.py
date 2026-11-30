@@ -41,7 +41,9 @@ def main() -> None:
     - :code:`--lib_path`: Print the path to the qdmi-perceval shared library.
     """
     make_parser = partial(
-        argparse.ArgumentParser, prog="qdmi-perceval", description="Command line interface for the QDMI Perceval device library."
+        argparse.ArgumentParser,
+        prog="qdmi-perceval",
+        description="Command line interface for the QDMI Perceval device library.",
     )
     if sys.version_info >= (3, 14):
         make_parser = partial(make_parser, suggest_on_error=True)

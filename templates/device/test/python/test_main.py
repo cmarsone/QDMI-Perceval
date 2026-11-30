@@ -61,3 +61,15 @@ def test_cli_lib_path(script_runner: ScriptRunner) -> None:
     result = script_runner.run(["qdmi-perceval", "--lib_path"])
     assert result.success
     assert str(PCVL_QDMI_LIBRARY_PATH) in result.stdout
+
+
+def test_cli_paths_are_exact_not_parent_directories(script_runner: ScriptRunner) -> None:
+    """Printed values can be consumed directly by loaders and find_package."""
+    for option, expected in (
+        ("--include_dir", PCVL_QDMI_INCLUDE_DIR),
+        ("--cmake_dir", PCVL_QDMI_CMAKE_DIR),
+        ("--lib_path", PCVL_QDMI_LIBRARY_PATH),
+    ):
+        result = script_runner.run(["qdmi-perceval", option])
+        assert result.success
+        assert result.stdout.strip() == str(expected)

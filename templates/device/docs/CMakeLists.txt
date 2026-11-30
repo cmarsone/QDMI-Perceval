@@ -22,23 +22,27 @@ set(DOXYGEN_CONFIG_FILE_IN ${CMAKE_CURRENT_SOURCE_DIR}/Doxyfile.in)
 
 # Set the input directories for doxygen, i.e., all files that contain source
 # code with documentation.
-set(DOXYGEN_INPUT_DIRS ${PROJECT_SOURCE_DIR}/include
-                       ${PROJECT_BINARY_DIR}/src/include/pcvl_qdmi)
+set(DOXYGEN_SOURCE_API_DIR "${PROJECT_BINARY_DIR}/src/include/pcvl_qdmi")
+set(DOXYGEN_API_DIR "${CMAKE_CURRENT_BINARY_DIR}/api/pcvl_qdmi")
+set(DOXYGEN_INPUT_DIRS "${DOXYGEN_API_DIR}")
 
 # This variable is only needed to setup the dependency tracking of CMake
 # correctly and is not passed to Doxygen. Whenever such a file is modified,
 # CMake detects that change and will rerun the Doxygen command instead of using
 # the cached result when the target `docs` is built.
 
-file(GLOB_RECURSE DOXYGEN_INPUT_FILES ${PROJECT_SOURCE_DIR}/include/*.hpp
-     ${PROJECT_BINARY_DIR}/src/include/pcvl_qdmi/device.h
+file(GLOB_RECURSE DOXYGEN_INPUT_FILES ${DOXYGEN_SOURCE_API_DIR}/*.h
      ${CMAKE_CURRENT_SOURCE_DIR}/*.md ${PROJECT_SOURCE_DIR}/.github/*.md)
 # After the variable above is correctly initialized, we can add the additional
 # files that are not source code but still part of the documentation. IMPORTANT:
 # The order the files with the static content are added here influences their
 # order in the generated documentation.
 set(DOXYGEN_INPUT_DIRS
-    ${DOXYGEN_INPUT_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/index.md
+    ${DOXYGEN_INPUT_DIRS}
+    ${CMAKE_CURRENT_SOURCE_DIR}/index.md
+    ${CMAKE_CURRENT_SOURCE_DIR}/contract.md
+    ${CMAKE_CURRENT_SOURCE_DIR}/driver.md
+    ${CMAKE_CURRENT_SOURCE_DIR}/distribution.md
     ${CMAKE_CURRENT_SOURCE_DIR}/contributing.md
     ${CMAKE_CURRENT_SOURCE_DIR}/dependencies.md)
 # By default the files are separated by a semicolon. This is not what Doxygen
@@ -88,12 +92,21 @@ add_custom_command(
   OUTPUT ${DOXYGEN_OUTPUT_DIR}/html/index.html
   DEPENDS ${DOXYGEN_INPUT_FILES}
           ${DOXYGEN_CONFIG_FILE_IN}
+          ${DOXYGEN_CONFIG_FILE_OUT}
+          ${CMAKE_CURRENT_SOURCE_DIR}/prepare_api_docs.cmake
+          ${CMAKE_CURRENT_SOURCE_DIR}/test_prepare_api_docs.cmake
           ${CMAKE_CURRENT_SOURCE_DIR}/header.html
           ${CMAKE_CURRENT_SOURCE_DIR}/layout.xml
           ${CMAKE_CURRENT_SOURCE_DIR}/style.css
           ${PROJECT_SOURCE_DIR}/README.md
           ${PROJECT_SOURCE_DIR}/.github/contributing.md
           $<IF:$<TARGET_EXISTS:doxygen>,doxygen,>
+  COMMAND ${CMAKE_COMMAND} -P
+          ${CMAKE_CURRENT_SOURCE_DIR}/test_prepare_api_docs.cmake
+  COMMAND
+    ${CMAKE_COMMAND} "-DINPUT_DIRECTORY=${DOXYGEN_SOURCE_API_DIR}"
+    "-DOUTPUT_DIRECTORY=${DOXYGEN_API_DIR}" -P
+    ${CMAKE_CURRENT_SOURCE_DIR}/prepare_api_docs.cmake
   COMMAND ${DOXYGEN_EXECUTABLE} ${DOXYGEN_CONFIG_FILE_OUT}
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   COMMENT "Generating API documentation with Doxygen"

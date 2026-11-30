@@ -1,5 +1,8 @@
 # Tutorial: Implementing a QDMI Device
 
+> This retained upstream tutorial applies to the upstream QDMI repository cloned below.
+> For this fork, use the concrete [Perceval backend](templates.md); its generic generator is disabled.
+
 This guide walks you through implementing a minimal **QDMI device**. By the end of this tutorial, you'll have a functional implementation capable of handling simulated quantum workloads. We've designed this as an interactive walkthrough where you build and verify features incrementally.
 
 The **Quantum Device Management Interface (QDMI)** is a standardized layer for hardware abstraction. We're building a bridge that allows high-level drivers to control your device implementation through a stable C interface.

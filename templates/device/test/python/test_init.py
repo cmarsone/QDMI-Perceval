@@ -19,9 +19,18 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
-from perceval.qdmi import PCVL_QDMI_CMAKE_DIR, PCVL_QDMI_INCLUDE_DIR, PCVL_QDMI_LIBRARY_PATH, __version__
+import pytest
+
+from perceval.qdmi import (
+    PCVL_QDMI_CMAKE_DIR,
+    PCVL_QDMI_INCLUDE_DIR,
+    PCVL_QDMI_LIBRARY_PATH,
+    __version__,
+    _resolve_library,
+)
 
 
 def test_version_exists() -> None:
@@ -49,7 +58,9 @@ def test_cmake_dir_exists() -> None:
     """Test that PCVL_QDMI_CMAKE_DIR exists and is a directory."""
     assert PCVL_QDMI_CMAKE_DIR.exists()
     assert PCVL_QDMI_CMAKE_DIR.is_dir()
-    assert "cmake" in str(PCVL_QDMI_CMAKE_DIR)
+    assert PCVL_QDMI_CMAKE_DIR.name == "qdmi-perceval"
+    assert (PCVL_QDMI_CMAKE_DIR / "qdmi-perceval-config.cmake").is_file()
+    assert (PCVL_QDMI_CMAKE_DIR / "qdmi-perceval-targets.cmake").is_file()
 
 
 def test_library_path_exists() -> None:
@@ -71,3 +82,24 @@ def test_paths_are_absolute() -> None:
     assert PCVL_QDMI_INCLUDE_DIR.is_absolute()
     assert PCVL_QDMI_CMAKE_DIR.is_absolute()
     assert PCVL_QDMI_LIBRARY_PATH.is_absolute()
+
+
+def test_library_path_is_a_shared_library_for_the_current_platform() -> None:
+    """A linker import/static archive must never be selected as the runtime."""
+    expected = "libqdmi-perceval.dylib" if sys.platform == "darwin" else "libqdmi-perceval.so"
+    assert PCVL_QDMI_LIBRARY_PATH.name == expected
+
+
+def test_runtime_lookup_rejects_ambiguous_or_static_artifacts(tmp_path: Path) -> None:
+    """Lookup uses the platform's exact filename rather than the first glob hit."""
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "libqdmi-perceval.a").touch()
+    with pytest.raises(FileNotFoundError):
+        _resolve_library(tmp_path, "linux")
+    expected = tmp_path / "lib" / "libqdmi-perceval.so"
+    expected.touch()
+    assert _resolve_library(tmp_path, "linux") == expected
+    (tmp_path / "lib64").mkdir()
+    (tmp_path / "lib64" / expected.name).touch()
+    with pytest.raises(FileNotFoundError):
+        _resolve_library(tmp_path, "linux")

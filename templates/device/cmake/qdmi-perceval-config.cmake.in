@@ -19,13 +19,19 @@
 
 @PACKAGE_INIT@
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
-
-if(TARGET qdmi-perceval)
-  return()
+if(NOT TARGET qdmi-perceval::qdmi-perceval AND NOT TARGET qdmi-perceval)
+  include("${CMAKE_CURRENT_LIST_DIR}/qdmi-perceval-targets.cmake")
 endif()
 
-include("${CMAKE_CURRENT_LIST_DIR}/qdmi-perceval-targets.cmake")
+# Keep the historical unqualified target and the namespaced target available
+# for installed consumers and for callers that already added the source tree.
+if(TARGET qdmi-perceval AND NOT TARGET qdmi-perceval::qdmi-perceval)
+  add_library(qdmi-perceval::qdmi-perceval ALIAS qdmi-perceval)
+elseif(TARGET qdmi-perceval::qdmi-perceval AND NOT TARGET qdmi-perceval)
+  add_library(qdmi-perceval ALIAS qdmi-perceval::qdmi-perceval)
+endif()
+
+check_required_components(qdmi-perceval)
 
 if(NOT qdmi-perceval_FIND_QUIETLY)
   message(STATUS "Found QDMI Perceval device version ${qdmi-perceval_VERSION}")

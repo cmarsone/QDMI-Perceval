@@ -1,0 +1,170 @@
+name: Standalone Perceval distributions
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  distributions:
+    name: ${{ matrix.os }} / ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    env:
+      PCVL_RUN_CLOUD_TEST: "0"
+      PYTHONNOUSERSITE: "1"
+      PYTHONPATH: ""
+      CMAKE_BUILD_PARALLEL_LEVEL: "3"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: source
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@e06108dd0aef18192324c70427afc47652e63a82 # v7.5.0
+        with:
+          version: "0.13.10"
+          python-version: "3.10"
+          enable-cache: true
+          cache-dependency-glob: source/templates/device/uv.lock
+      - name: Install Linux configuration dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev zlib1g-dev ninja-build
+      - name: Select isolated native build configuration
+        shell: bash
+        run: |
+          cmake_args="-DBUILD_QDMI_TESTS=OFF -DBUILD_QDMI_PERCEVAL_TESTS=OFF -DBUILD_QDMI_PERCEVAL_EXAMPLES=OFF -DBUILD_QDMI_PERCEVAL_CLOUD_TESTS=OFF -DWARNINGS_AS_ERRORS=ON"
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            pcvl_sdk="$(xcrun --sdk macosx --show-sdk-path)"
+            printf 'SDKROOT=%s\n' "$pcvl_sdk" >> "$GITHUB_ENV"
+            printf 'MACOSX_DEPLOYMENT_TARGET=11.0\n' >> "$GITHUB_ENV"
+            cmake_args="$cmake_args -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_SYSROOT=$pcvl_sdk -DCURL_INCLUDE_DIR=$pcvl_sdk/usr/include -DCURL_LIBRARY=$pcvl_sdk/usr/lib/libcurl.tbd -DZLIB_INCLUDE_DIR=$pcvl_sdk/usr/include -DZLIB_LIBRARY=$pcvl_sdk/usr/lib/libz.tbd"
+          fi
+          printf 'CMAKE_ARGS=%s\n' "$cmake_args" >> "$GITHUB_ENV"
+      - name: Check the lock and prepare locked test requirements
+        shell: bash
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/locked-build-test-env
+        run: |
+          uv lock --check --project source/templates/device
+          uv sync --locked --project source/templates/device --no-default-groups --group test --no-install-project
+          mkdir -p "$RUNNER_TEMP/package-ci"
+          uv pip freeze --python "$UV_PROJECT_ENVIRONMENT/bin/python" > "$RUNNER_TEMP/package-ci/test-requirements.txt"
+      - name: Build the source distribution
+        run: uv build --sdist --project source/templates/device --out-dir "$RUNNER_TEMP/package-ci/sdist"
+      - name: Copy validation tools and remove the source checkout
+        id: standalone
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import shutil
+          import tarfile
+          from pathlib import Path, PurePosixPath
+
+          source = Path(os.environ["GITHUB_WORKSPACE"]) / "source"
+          work = Path(os.environ["RUNNER_TEMP"]) / "package-ci"
+          sdists = list((work / "sdist").glob("*.tar.gz"))
+          if len(sdists) != 1:
+              raise SystemExit("Expected exactly one source distribution")
+          with tarfile.open(sdists[0]) as archive:
+              names = [PurePosixPath(member.name) for member in archive.getmembers()]
+              if any(name.is_absolute() or ".." in name.parts for name in names):
+                  raise SystemExit("Unsafe source distribution path")
+              relative = {"/".join(name.parts[1:]) for name in names}
+              required = {"PKG-INFO", "pyproject.toml", "uv.lock", "src/perceval_device.cpp",
+                          "src/photonic_model.cpp", "src/result_conversion.cpp", "src/runtime.cpp",
+                          "test/validate_install.py", "test/validate_wheel.py",
+                          "test/install-consumer/CMakeLists.txt", "test/python/test_native.py"}
+              if not required <= relative:
+                  raise SystemExit("Source distribution is missing validation or native inputs")
+          checks = work / "checks"
+          checks.mkdir()
+          test = source / "templates" / "device" / "test"
+          for filename in ("validate_install.py", "validate_wheel.py"):
+              shutil.copy2(test / filename, checks / filename)
+          shutil.copytree(test / "install-consumer", checks / "install-consumer")
+          shutil.copytree(test / "python", checks / "python")
+          shutil.copy2(source / ".github" / "workflows" / "collect_wheel_licenses.py",
+                       checks / "collect_wheel_licenses.py")
+          shutil.rmtree(source)
+          if source.exists():
+              raise SystemExit("The source checkout must be absent during wheel builds")
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+              output.write(f"sdist={sdists[0]}\n")
+          PY
+      # Build exclusively from the SDist after the checkout has been removed.
+      # manylinux_2_34 is deliberate: older AlmaLinux curl is below CURL 7.62.
+      # No compatibility with older glibc or CPUs than its dependency image is claimed.
+      - name: Build, repair, and test a wheel from the standalone SDist
+        uses: pypa/cibuildwheel@ee02a1537ce3071a004a6b08c41e72f0fdc42d9a # v3.4.0
+        with:
+          package-dir: ${{ steps.standalone.outputs.sdist }}
+          output-dir: ${{ runner.temp }}/package-ci/wheelhouse
+        env:
+          CIBW_BUILD: cp310-*
+          CIBW_SKIP: "*-win* *-musllinux*"
+          CIBW_ARCHS: ${{ matrix.arch }}
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_34
+          CIBW_BEFORE_ALL_LINUX: dnf install -y libcurl-devel zlib-devel
+          CIBW_BEFORE_BUILD_LINUX: python -m pip install wheel==0.48.0
+          CIBW_ENVIRONMENT_PASS_LINUX: CMAKE_ARGS
+          CIBW_ENVIRONMENT: PCVL_RUN_CLOUD_TEST=0 CMAKE_ARGS="$CMAKE_ARGS"
+          CIBW_ENVIRONMENT_LINUX: >-
+            PCVL_RUN_CLOUD_TEST=0
+            CMAKE_ARGS="$CMAKE_ARGS -DCURL_INCLUDE_DIR=/usr/include -DCURL_LIBRARY=/usr/lib64/libcurl.so -DZLIB_INCLUDE_DIR=/usr/include -DZLIB_LIBRARY=/usr/lib64/libz.so"
+          CIBW_ENVIRONMENT_MACOS: PCVL_RUN_CLOUD_TEST=0 MACOSX_DEPLOYMENT_TARGET=11.0 SDKROOT="$SDKROOT" CMAKE_ARGS="$CMAKE_ARGS"
+          # The helper is a CI tool outside the deleted checkout, reached via
+          # cibuildwheel's documented /host mount. It collects the actual RPM
+          # DSO closure's %license files, updates metadata/RECORD with wheel pack,
+          # and only then invokes auditwheel. Missing notices fail the build.
+          CIBW_CONTAINER_ENGINE: "docker; disable_host_mount: false"
+          CIBW_REPAIR_WHEEL_COMMAND_LINUX: >-
+            python "/host${{ runner.temp }}/package-ci/checks/collect_wheel_licenses.py" "{wheel}" "{dest_dir}"
+          CIBW_REPAIR_WHEEL_COMMAND_MACOS: delocate-wheel --require-archs {delocate_archs} -w {dest_dir} -v {wheel}
+          CIBW_TEST_SOURCES: test/python
+          CIBW_TEST_COMMAND: python -m pytest -q -o addopts='' test/python
+      - name: Audit wheels and install them into fresh external environments
+        shell: bash
+        working-directory: ${{ runner.temp }}/package-ci
+        run: |
+          test ! -e "$GITHUB_WORKSPACE/source"
+          shopt -s nullglob
+          wheels=("$RUNNER_TEMP/package-ci/wheelhouse/"*.whl)
+          test "${#wheels[@]}" -gt 0
+          wheel_number=0
+          for wheel in "${wheels[@]}"; do
+            wheel_number=$((wheel_number + 1))
+            uv run --no-project --python 3.12 python checks/validate_wheel.py "$wheel"
+            for version in 3.10 3.14; do
+              wheel_env="$RUNNER_TEMP/wheel-venv-$wheel_number-$version"
+              uv venv --python "$version" "$wheel_env"
+              uv pip install --python "$wheel_env/bin/python" --requirement test-requirements.txt "$wheel"
+              (
+                cd checks
+                PATH="$wheel_env/bin:$PATH" "$wheel_env/bin/python" -m pytest -q -o addopts='' python
+              )
+              cmake_dir="$("$wheel_env/bin/python" -m perceval.qdmi --cmake_dir)"
+              "$wheel_env/bin/python" checks/validate_install.py --cmake-dir "$cmake_dir" --work-dir "$RUNNER_TEMP/wheel-consumer-$wheel_number-$version"
+            done
+          done
+      - name: Upload reviewed distributions
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: perceval-distributions-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/package-ci/sdist/*.tar.gz
+            ${{ runner.temp }}/package-ci/wheelhouse/*.whl
+          if-no-files-found: error

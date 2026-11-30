@@ -15,12 +15,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-"""Python wrapper for exposing the QDMI Perceval device library."""
+"""Locations of the native QDMI Perceval library and its development files.
 
+The distribution does not require the Perceval Python SDK. It may share the
+``perceval`` package directory with that SDK when both distributions are installed.
+"""
+
+import sys
 from importlib.metadata import distribution
 from pathlib import Path
-
-from ._version import version as __version__
 
 __all__ = ["PCVL_QDMI_CMAKE_DIR", "PCVL_QDMI_INCLUDE_DIR", "PCVL_QDMI_LIBRARY_PATH", "__version__"]
 
@@ -29,29 +32,30 @@ def __dir__() -> list[str]:
     return __all__
 
 
-dist = distribution("qdmi-perceval")
-located_include_dir = dist.locate_file("perceval/qdmi/data/include/pcvl_qdmi")
-resolved_include_dir = Path(str(located_include_dir)).resolve(strict=True)
+def _require_directory(path: Path) -> Path:
+    resolved = path.resolve(strict=True)
+    if not resolved.is_dir():
+        raise NotADirectoryError(resolved)
+    return resolved
 
-_PCVL_QDMI_DATA = resolved_include_dir.parents[1]
-assert _PCVL_QDMI_DATA.exists(), f"PCVL_QDMI_DATA does not exist: {_PCVL_QDMI_DATA}"
 
-_PCVL_QDMI_LIBRARY_DIR = _PCVL_QDMI_DATA / "lib"
-if not _PCVL_QDMI_LIBRARY_DIR.exists():
-    _PCVL_QDMI_LIBRARY_DIR = _PCVL_QDMI_DATA / "lib64"
-assert _PCVL_QDMI_LIBRARY_DIR.exists(), f"PCVL_QDMI_LIBRARY_DIR does not exist: {_PCVL_QDMI_LIBRARY_DIR}"
+def _resolve_library(data_dir: Path, platform: str) -> Path:
+    names = {"darwin": "libqdmi-perceval.dylib", "linux": "libqdmi-perceval.so"}
+    if platform not in names:
+        msg = f"QDMI Perceval binary distributions do not support {platform!r}"
+        raise ImportError(msg)
+    candidates = [data_dir / subdir / names[platform] for subdir in ("lib", "lib64")]
+    matches = [path.resolve(strict=True) for path in candidates if path.is_file()]
+    if len(matches) != 1:
+        msg = f"Expected exactly one {names[platform]} in {data_dir}/lib or lib64"
+        raise FileNotFoundError(msg)
+    return matches[0]
 
-# the library is the sole file in the lib directory
-library_files = list(_PCVL_QDMI_LIBRARY_DIR.glob("*qdmi-perceval*"))
-if not library_files:
-    msg = f"No QDMI Perceval library found in: {_PCVL_QDMI_LIBRARY_DIR}"
-    raise FileNotFoundError(msg)
-PCVL_QDMI_LIBRARY_PATH = library_files[0]
 
-PCVL_QDMI_INCLUDE_DIR = _PCVL_QDMI_DATA / "include"
-assert PCVL_QDMI_INCLUDE_DIR.exists(), f"PCVL_QDMI_INCLUDE_DIR does not exist: {PCVL_QDMI_INCLUDE_DIR}"
-
-PCVL_QDMI_CMAKE_DIR = _PCVL_QDMI_DATA / "share" / "cmake"
-assert PCVL_QDMI_CMAKE_DIR.exists(), f"PCVL_QDMI_CMAKE_DIR does not exist: {PCVL_QDMI_CMAKE_DIR}"
-
-del dist, located_include_dir, resolved_include_dir
+_dist = distribution("qdmi-perceval")
+__version__ = _dist.version
+_data = _require_directory(Path(str(_dist.locate_file("perceval/qdmi/data"))))
+PCVL_QDMI_LIBRARY_PATH = _resolve_library(_data, sys.platform)
+PCVL_QDMI_INCLUDE_DIR = _require_directory(_data / "include")
+PCVL_QDMI_CMAKE_DIR = _require_directory(_data / "share" / "cmake" / "qdmi-perceval")
+del _dist, _data

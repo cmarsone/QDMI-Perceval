@@ -34,6 +34,41 @@ A parent project may also supply `qdmi::qdmi` before adding the device. These ar
 and ABI overrides: verify compatibility before using a different revision. Historical
 `QDMI_REV`, `QDMI_VERSION`, and `QDMI_REPO_OWNER` variables no longer select this dependency.
 
+### First configuration without network access
+
+Offline tests do not imply an offline initial configuration. Setting
+`FETCHCONTENT_FULLY_DISCONNECTED=ON` prevents dependency acquisition; it requires their sources
+to be available already. CMake 3.30 and newer enforce this requirement through
+[CMP0170](https://cmake.org/cmake/help/latest/policy/CMP0170.html). Sources
+in another build directory are not reused automatically.
+
+For a first configuration without downloads, explicitly provide existing source directories of
+the required versions. From the repository root, with the system development packages installed:
+
+```console
+cmake -S . -B build-offline \
+  -DBUILD_QDMI_TESTS=ON \
+  -DBUILD_QDMI_PERCEVAL_TESTS=ON \
+  -DBUILD_QDMI_DOCS=OFF \
+  -DBUILD_QDMI_PERCEVAL_DOCS=OFF \
+  -DBUILD_QDMI_PERCEVAL_CLOUD_TESTS=OFF \
+  -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+  -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=/absolute/cache/json-3.12.0 \
+  -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=/absolute/cache/googletest-1.17.0
+cmake --build build-offline --parallel
+ctest --test-dir build-offline --output-on-failure
+```
+
+Replace the example paths with your prepared source directories. GoogleTest sources are unnecessary
+when both test options are disabled. Root builds reuse the checkout's QDMI target; standalone builds
+also need `FETCHCONTENT_SOURCE_DIR_QDMI` pointing to the pinned QDMI revision. Documentation builds
+have additional dependencies listed below.
+
+For a normal first configuration that may download dependencies, leave
+`FETCHCONTENT_FULLY_DISCONNECTED` at its default `OFF`. To repair a build cache where it was
+previously enabled, reconfigure with `-DFETCHCONTENT_FULLY_DISCONNECTED=OFF`, or keep it enabled
+and supply the missing source directories explicitly. Build only after configuration succeeds.
+
 The native Runtime component installs the QDMI Apache/LLVM and JSON MIT notices. An overridden
 QDMI source can provide `PCVL_QDMI_LICENSE_FILE`; an explicitly supplied JSON target can provide
 `PCVL_JSON_LICENSE_FILE` if its notice differs. Shared-library repair and runtime requirements

@@ -1,0 +1,12 @@
+{
+  "schema-version": 1,
+  "qdmi": {
+    "devices": [
+      {
+        "id": "@PCVL_QDMI_DEVICE_ID@",
+        "library": "$<TARGET_FILE_NAME:@QDMI_TARGET_NAME@>",
+        "prefix": "@QDMI_PREFIX@"
+      }
+    ]
+  }
+}

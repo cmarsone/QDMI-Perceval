@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "encoding": "dual_rail",
+  "mode_count": 2,
+  "qubits": [{ "index": 0, "modes": [0, 1] }],
+  "ancillas": [],
+  "operations": []
+}

@@ -1,0 +1,12 @@
+{
+  "pcvl_version": "1.1.0",
+  "process_id": "60a6a051-1172-468c-ab83-ac5eff212aa1",
+  "payload": {
+    "command": "sample_count",
+    "max_shots": 100,
+    "max_samples": 20,
+    "job_context": null,
+    "experiment": ":PCVL:zip:eJxVzcsKgzAUBNAPcmMXChW6uF4jJpXUqKlmWVqJbaqmD1D/vq4qDsziwMAEGZ7TgEy2ed+7pv8G2CpfEl6VkUVVc6t23FV1/jz145RG4BC9J7cq/tCEtZdq1LwEf+kLtQai1TGEAa8lzFuHAMbGBFghckD6cAV01EOgBQqjUplLZ068bBoYCviHasNWLR/CrIroZiuBHH6ZQj9X"
+  },
+  "job_name": "dual-rail-50-50-smoke"
+}

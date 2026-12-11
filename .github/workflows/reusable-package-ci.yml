@@ -17,10 +17,13 @@ jobs:
         include:
           - os: ubuntu-24.04
             arch: x86_64
+            mqt_demo: true
           - os: macos-15
             arch: arm64
+            mqt_demo: true
           - os: macos-15-intel
             arch: x86_64
+            mqt_demo: false # MQT Core 4.2.1 publishes no wheel for macOS Intel.
     env:
       PCVL_RUN_CLOUD_TEST: "0"
       PYTHONNOUSERSITE: "1"
@@ -86,14 +89,14 @@ jobs:
               relative = {"/".join(name.parts[1:]) for name in names}
               required = {"PKG-INFO", "pyproject.toml", "uv.lock", "src/perceval_device.cpp",
                           "src/photonic_model.cpp", "src/result_conversion.cpp", "src/runtime.cpp",
-                          "test/validate_install.py", "test/validate_wheel.py",
+                          "test/validate_install.py", "test/validate_mqt.py", "test/validate_wheel.py",
                           "test/install-consumer/CMakeLists.txt", "test/python/test_native.py"}
               if not required <= relative:
                   raise SystemExit("Source distribution is missing validation or native inputs")
           checks = work / "checks"
           checks.mkdir()
           test = source / "templates" / "device" / "test"
-          for filename in ("validate_install.py", "validate_wheel.py"):
+          for filename in ("validate_install.py", "validate_mqt.py", "validate_wheel.py"):
               shutil.copy2(test / filename, checks / filename)
           shutil.copytree(test / "install-consumer", checks / "install-consumer")
           shutil.copytree(test / "python", checks / "python")
@@ -160,6 +163,27 @@ jobs:
               cmake_dir="$("$wheel_env/bin/python" -m perceval.qdmi --cmake_dir)"
               "$wheel_env/bin/python" checks/validate_install.py --cmake-dir "$cmake_dir" --work-dir "$RUNNER_TEMP/wheel-consumer-$wheel_number-$version"
             done
+          done
+      - name: Download MQT Core wheels for the demo
+        if: matrix.mqt_demo
+        shell: bash
+        run: |
+          uv run --no-project --python 3.14 python -m venv "$RUNNER_TEMP/mqt-demo-venv"
+          "$RUNNER_TEMP/mqt-demo-venv/bin/python" -m pip --disable-pip-version-check download \
+            --only-binary=:all: --dest "$RUNNER_TEMP/package-ci/mqt-wheelhouse" 'mqt-core==4.2.1'
+      - name: Run the MQT Core demo against the local Perceval service
+        if: matrix.mqt_demo
+        shell: bash
+        working-directory: ${{ runner.temp }}/package-ci
+        run: |
+          shopt -s nullglob
+          wheels=(wheelhouse/qdmi_perceval-*.whl)
+          test "${#wheels[@]}" -gt 0
+          mqt_python="$RUNNER_TEMP/mqt-demo-venv/bin/python"
+          for wheel in "${wheels[@]}"; do
+            "$mqt_python" -m pip --disable-pip-version-check install --no-index \
+              --find-links mqt-wheelhouse --force-reinstall "$wheel" 'mqt-core==4.2.1'
+            "$mqt_python" -I checks/validate_mqt.py
           done
       - name: Upload reviewed distributions
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0

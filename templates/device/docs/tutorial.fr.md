@@ -593,34 +593,68 @@ Pour préparer son propre cas, définir dans l’environnement :
 | `PCVL_CLOUD_TIMEOUT_SECONDS` | Facultatif : 1 à 3600, défaut 120 secondes |
 | `PCVL_EXPECT_STANDARD_RESULTS` | Facultatif : `1` pour exiger les conversions, avec profil |
 
-Choisir les limites de sampling pour le compte et l’expérience. Le payload historique livré dans
-`templates/device/examples/payload.json` contient `max_shots=100000000` et `max_samples=5000` :
-il ne constitue pas un smoke test léger prêt à exécuter.
+### Reproduire le test à un qubit {#perceval-cloud-dual-rail-example}
+
+À la racine du dépôt, `experience.json` prépare un photon sur le premier rail et applique un
+séparateur équilibré. Le programme appelle `sample_count`, avec un plafond de 100 tirs et une
+demande de 20 échantillons. `dual_rail_profile_2_modes.json` associe les modes 0 et 1 à un seul
+qubit logique. Le profil à six modes de la section 4 concerne une expérience à deux qubits.
+
+Utiliser une plateforme qui prend en charge ce circuit et `sample_count`. L’exemple ci-dessous
+utilise `sim:slos` si le token y a accès. Saisir le token dans le terminal, où la saisie est masquée.
+
+~~~sh
+export PCVL_BASE_URL='https://api.cloud.quandela.com'
+export PCVL_PLATFORM_NAME='sim:slos'
+export PCVL_PAYLOAD_FILE="$PWD/experience.json"
+export PCVL_PROFILE_FILE="$PWD/dual_rail_profile_2_modes.json"
+
+printf 'Token Quandela Cloud : '
+IFS= read -rs PCVL_TOKEN
+printf '\n'
+export PCVL_TOKEN
+~~~
 
 Valider d’abord ses fichiers et options **sans initialiser le driver ni contacter le service** :
 
 ~~~sh
-PCVL_RUN_CLOUD_TEST=1 PCVL_CLOUD_PREFLIGHT_ONLY=1 \
+PCVL_RUN_CLOUD_TEST=1 PCVL_CLOUD_PREFLIGHT_ONLY=1 PCVL_EXPECT_STANDARD_RESULTS=1 \
   ctest --test-dir build-tutorial-cloud -C Release \
-  -R '^PercevalCloud$' --output-on-failure --no-tests=error
+  -R '^PercevalCloud$' -V --no-tests=error
 ~~~
 
-Le préflight contrôle l’URL, les fichiers, l’enveloppe, le profil et les options. Il ne prouve pas
-que l’expérience sérialisée est physiquement valide ou que le token est autorisé.
-Sans opt-in et variables obligatoires, `PercevalCloud` est sauté avec le code 77.
+Attendre `Cloud-test preflight passed`. Le préflight contrôle l’URL, les fichiers, l’enveloppe, le
+profil et les options. La plateforme vérifie la compatibilité de l’expérience et les droits du
+token lors de l’appel distant. Sans opt-in et variables obligatoires, `PercevalCloud` est sauté
+avec le code 77.
 
 **La commande suivante soumet un vrai job et peut consommer des ressources du compte :**
 
 ~~~sh
-PCVL_RUN_CLOUD_TEST=1 PCVL_CLOUD_PREFLIGHT_ONLY=0 \
+PCVL_RUN_CLOUD_TEST=1 PCVL_CLOUD_PREFLIGHT_ONLY=0 PCVL_EXPECT_STANDARD_RESULTS=1 \
   ctest --test-dir build-tutorial-cloud -C Release \
-  -R '^PercevalCloud$' --output-on-failure --no-tests=error
+  -R '^PercevalCloud$' -V --no-tests=error
+
+unset PCVL_TOKEN
 ~~~
 
-Le test traverse l’API Client et le driver. Il soumet une seule fois, attend `DONE`, vérifie les
-résultats bruts et, si demandé, les conversions. En cas d’erreur laissant le job potentiellement
-actif, il tente une annulation bornée. Le job ID reste utile pour un contrôle côté service ;
-le test ne réessaie pas automatiquement la soumission.
+Le test traverse l’API Client et le driver. Il soumet une seule fois, attend `DONE`, valide les
+résultats bruts et vérifie leur conversion en histogramme QDMI. Conserver l’identifiant affiché
+après `Submitted cloud job`. L’option `-V` montre aussi les comptes des deux bits avant le message
+de réussite. Voici un exemple de sortie obtenu avec le serveur simulé.
+
+~~~text
+QDMI histogram: 0=9, 1=11
+Cloud test passed
+~~~
+
+Un bit absent de l’histogramme est affiché avec un compte de zéro. Pour comparer le résultat au
+50/50 du circuit, calculer les proportions à partir du total des comptes reçus. Avec 20
+échantillons, des comptes comme 9 et 11 sont compatibles avec un séparateur équilibré.
+
+En cas d’erreur laissant le job potentiellement actif, le test tente une annulation bornée. Le
+job ID reste utile pour un contrôle côté service. Le test ne réessaie pas automatiquement la
+soumission.
 
 ## 11. Construire la documentation et comprendre la CI
 
@@ -643,11 +677,13 @@ Les warnings Doxygen font échouer la construction.
 La CI complète comporte onze jobs : quatre natifs, deux vérifications du lock Python
 (3.10 et 3.14), trois distributions, Doxygen et le contrôle final `Check`. Elle couvre Linux
 Debug/Release et macOS Intel/ARM. Les jobs de distribution construisent depuis une SDist hors du
-checkout et exécutent les tests d’installation. Le cloud reste désactivé.
+checkout et exécutent les tests d’installation. Sur Linux x86_64 et macOS ARM, ils exécutent
+aussi la démo MQT Core depuis la wheel réparée, avec un serveur sur `127.0.0.1`. Les jobs natifs
+exécutent le préflight cloud hors réseau et excluent le test cloud réel.
 
-Sur la branche `perceval-qdmi-integration`, le filtre push actuel ne déclenche pas automatiquement
-la CI : il couvre `develop` et `codex/**`. Dans GitHub Actions, ouvrir le workflow `Perceval CI`,
-choisir `Run workflow` et sélectionner cette branche. Avec un CLI GitHub authentifié sur le fork :
+Un push sur `perceval-qdmi-integration` déclenche la CI. Pour la lancer manuellement, ouvrir
+le workflow `Perceval CI` dans GitHub Actions, choisir `Run workflow` et sélectionner cette branche.
+Avec un CLI GitHub authentifié sur le fork :
 
 ~~~sh
 gh workflow run ci.yml --repo cmarsone/QDMI-Perceval \

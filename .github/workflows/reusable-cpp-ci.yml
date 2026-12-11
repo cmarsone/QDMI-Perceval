@@ -46,7 +46,7 @@ jobs:
         run: |
           uv tool install ninja
           uv tool dir --bin >> "$GITHUB_PATH"
-      - name: Configure warnings, core tests, and isolated device tests
+      - name: Configure native tests and the cloud preflight
         shell: bash
         env:
           BUILD_TYPE: ${{ matrix.build-type }}
@@ -56,7 +56,7 @@ jobs:
             -DWARNINGS_AS_ERRORS=ON
             -DBUILD_QDMI_TESTS=ON
             -DBUILD_QDMI_PERCEVAL_TESTS=ON
-            -DBUILD_QDMI_PERCEVAL_CLOUD_TESTS=OFF
+            -DBUILD_QDMI_PERCEVAL_CLOUD_TESTS=ON
             -DBUILD_QDMI_DOCS=OFF
             -DBUILD_QDMI_PERCEVAL_DOCS=OFF
             -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF
@@ -76,7 +76,7 @@ jobs:
       - name: Build all native targets
         run: cmake --build build
       - name: Run the offline core, device, and driver tests
-        run: ctest --test-dir build --output-on-failure --timeout 180 --no-tests=error
+        run: ctest --test-dir build --output-on-failure --timeout 180 --no-tests=error -LE '^cloud$'
       - name: Validate relocated C and C++ installation consumers
         run: >-
           uv run --no-project --python 3.12 python

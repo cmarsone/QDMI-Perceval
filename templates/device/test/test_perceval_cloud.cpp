@@ -485,6 +485,11 @@ void validate_standard(QDMI_Job job, const Configuration &config) {
   }
   if (config.command == "sample_count") {
     unsupported_result(job, QDMI_JOB_RESULT_SHOTS);
+    if (config.qubits == 1) {
+      const auto zero = histogram_keys.front() == "0" ? counts.front() : 0;
+      const auto one = histogram_keys.back() == "1" ? counts.back() : 0;
+      std::cout << "QDMI histogram: 0=" << zero << ", 1=" << one << '\n';
+    }
     return;
   }
   const auto shots = bitstrings(result_string(job, QDMI_JOB_RESULT_SHOTS),

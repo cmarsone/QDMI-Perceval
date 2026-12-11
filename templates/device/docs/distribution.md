@@ -171,6 +171,10 @@ bound to `127.0.0.1`, and read the logical result.
 Preparing the wheelhouse may require Internet access. The test itself uses only loopback
 HTTP with a test token.
 
+CI runs this check on Linux x86_64 and macOS ARM with Python 3.14 and the repaired Perceval
+wheel. The macOS Intel job runs the catalogue and installation checks. MQT Core 4.2.1 provides
+binary wheels for the first two platforms.
+
 ## CI and documentation
 
 The workflow entry point runs native Debug/Release tests, lock checks on Python 3.10 and 3.14,

@@ -21,6 +21,10 @@ maintaining your device.
 
 ### Project Guides
 
+Start with the [French implementation and testing tutorial](tutorial.fr.md) for a guided tour of
+the architecture, photonic mapping, offline tests, driver, native installation, wheels, and optional
+cloud validation.
+
 Read the [Perceval Device Contract](contract.md) before using the native interface. It describes
 the JSON program format, session configuration, job lifecycle, results, timeouts, and error codes.
 
@@ -41,7 +45,7 @@ If you plan to contribute to this project, start with the [Contributing](contrib
 
 The local API reference documents the `PCVL_QDMI_*` Device interface exported by this library.
 References to the separate QDMI Client interface link to the
-[upstream client header at the pinned API baseline](https://github.com/Munich-Quantum-Software-Stack/QDMI/blob/1bc79f040ca57b31c8526cc9425478f8ceb632fe/include/qdmi/client.h).
+[upstream client header at the pinned API baseline](https://github.com/Munich-Quantum-Software-Stack/QDMI/blob/a980004460f8dc2cbadc4c745333ecf45ac99cc2/include/qdmi/client.h).
 Those unprefixed client functions belong to a QDMI driver; they are not exports of the Perceval
 device library. The shared QDMI type documentation refers to both interfaces.
 

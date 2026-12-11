@@ -16,11 +16,11 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 # set required cmake version
-cmake_minimum_required(VERSION 3.24...4.2)
+cmake_minimum_required(VERSION 3.28...4.5)
 project(
   qdmi
   LANGUAGES C CXX
-  VERSION 1.3.0
+  VERSION 1.4.1
   DESCRIPTION "QDMI –– Quantum Device Management Interface")
 
 set(PROJECT_VERSION_PRERELEASE "-dev")
@@ -145,7 +145,8 @@ if(NOT USE_INSTALLED_QDMI)
     set_target_properties(
       qdmi
       PROPERTIES VERSION ${PROJECT_VERSION}
-                 SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR})
+                 SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
+                 EXPORT_PROPERTIES VERSION)
 
     # add alias
     add_library(qdmi::qdmi ALIAS qdmi)
@@ -238,9 +239,13 @@ if(QDMI_INSTALL)
 
   install(
     FILES ${PROJECT_SOURCE_DIR}/cmake/Cache.cmake
+          ${PROJECT_SOURCE_DIR}/cmake/ExportHandling.cmake
           ${PROJECT_SOURCE_DIR}/cmake/prefix_defs.txt
           ${PROJECT_SOURCE_DIR}/cmake/PrefixHandling.cmake
           ${PROJECT_SOURCE_DIR}/cmake/test_defs.cpp.in
     DESTINATION ${QDMI_CONFIG_INSTALL_DIR}
     COMPONENT ${PROJECT_NAME}_Development)
+  install(DIRECTORY ${PROJECT_SOURCE_DIR}/cmake/conformance
+          DESTINATION ${QDMI_CONFIG_INSTALL_DIR}
+          COMPONENT ${PROJECT_NAME}_Development)
 endif()

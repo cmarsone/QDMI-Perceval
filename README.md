@@ -13,7 +13,7 @@ reproducible builds, and artifact verification.
 
 ## Build and test
 
-Requirements: CMake 3.24+, a C++20 compiler, libcurl 7.62+ development files, and zlib development
+Requirements: CMake 3.28+, a C++20 compiler, libcurl 7.62+ development files, and zlib development
 files. CMake obtains the pinned JSON and test dependencies when necessary. From the repository root:
 
 ```console
@@ -28,7 +28,7 @@ option and an explicit runtime opt-in; see the driver guide before submitting an
 
 For a standalone library build, use `cmake -S templates/device -B build-perceval` with tests,
 examples, and documentation disabled as shown in the distribution guide. Its QDMI dependency is
-pinned to commit `1bc79f040ca57b31c8526cc9425478f8ceb632fe` with an archive SHA256 check. Root
+pinned to commit `a980004460f8dc2cbadc4c745333ecf45ac99cc2` with an archive SHA256 check. Root
 builds use the matching QDMI headers in this checkout.
 
 ## Installation and Python
@@ -36,7 +36,7 @@ builds use the matching QDMI headers in this checkout.
 The native installation exports headers, the shared library, and a relocatable CMake package:
 
 ```cmake
-find_package(qdmi-perceval 0.1 CONFIG REQUIRED)
+find_package(qdmi-perceval 0.2 CONFIG REQUIRED)
 target_link_libraries(my_application PRIVATE qdmi-perceval::qdmi-perceval)
 ```
 

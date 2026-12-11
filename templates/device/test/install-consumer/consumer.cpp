@@ -3,6 +3,7 @@
 #include <cstring>
 #include <memory>
 #include <pcvl_qdmi/device.h>
+#include <string_view>
 #include <vector>
 
 int main() {
@@ -37,7 +38,9 @@ int main() {
         if (PCVL_QDMI_device_session_query_device_property(
                 session.get(), QDMI_DEVICE_PROPERTY_LIBRARYVERSION,
                 version.size(), version.data(), nullptr) == QDMI_SUCCESS &&
-            version.back() == '\0' && version.front() != '\0') {
+            version.back() == '\0' &&
+            std::string_view(version.data(), version.size() - 1).starts_with(
+                "1.4.")) {
           result = EXIT_SUCCESS;
         }
       }

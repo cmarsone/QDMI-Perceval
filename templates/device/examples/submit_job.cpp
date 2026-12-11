@@ -146,21 +146,12 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
 
-  const QDMI_Program_Format format = QDMI_PROGRAM_FORMAT_CUSTOM1;
-  status = PCVL_QDMI_device_job_set_parameter(
-      job, QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT, sizeof(format), &format);
+  const size_t program_size = payload.size() + 1;
+  const void *program = payload.c_str();
+  status = PCVL_QDMI_device_job_set_programs(
+      job, QDMI_PROGRAM_FORMAT_CUSTOM1, 1, &program_size, &program);
   if (status != QDMI_SUCCESS) {
-    print_status_error("QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT", status);
-    PCVL_QDMI_device_job_free(job);
-    PCVL_QDMI_device_session_free(session);
-    PCVL_QDMI_device_finalize();
-    return EXIT_FAILURE;
-  }
-
-  status = PCVL_QDMI_device_job_set_parameter(
-      job, QDMI_DEVICE_JOB_PARAMETER_PROGRAM, payload.size(), payload.data());
-  if (status != QDMI_SUCCESS) {
-    print_status_error("QDMI_DEVICE_JOB_PARAMETER_PROGRAM", status);
+    print_status_error("PCVL_QDMI_device_job_set_programs", status);
     PCVL_QDMI_device_job_free(job);
     PCVL_QDMI_device_session_free(session);
     PCVL_QDMI_device_finalize();
@@ -227,8 +218,8 @@ int main(int argc, char **argv) {
   }
 
   size_t raw_size = 0;
-  status = PCVL_QDMI_device_job_get_results(job, QDMI_JOB_RESULT_CUSTOM1, 0,
-                                            nullptr, &raw_size);
+  status = PCVL_QDMI_device_job_get_results(job, 0, QDMI_JOB_RESULT_CUSTOM1, 0,
+                                          nullptr, &raw_size);
   if (status != QDMI_SUCCESS) {
     print_status_error("PCVL_QDMI_device_job_get_results(CUSTOM1:size)",
                        status);
@@ -238,9 +229,9 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
   std::string raw_result(raw_size == 0 ? 0 : raw_size - 1, '\0');
-  status = PCVL_QDMI_device_job_get_results(job, QDMI_JOB_RESULT_CUSTOM1,
-                                            raw_result.size() + 1,
-                                            raw_result.data(), nullptr);
+  status = PCVL_QDMI_device_job_get_results(
+      job, 0, QDMI_JOB_RESULT_CUSTOM1, raw_result.size() + 1, raw_result.data(),
+      nullptr);
   if (status != QDMI_SUCCESS) {
     print_status_error("PCVL_QDMI_device_job_get_results(CUSTOM1:data)",
                        status);
@@ -251,12 +242,12 @@ int main(int argc, char **argv) {
   }
 
   size_t serialized_size = 0;
-  status = PCVL_QDMI_device_job_get_results(job, QDMI_JOB_RESULT_CUSTOM2, 0,
-                                            nullptr, &serialized_size);
+  status = PCVL_QDMI_device_job_get_results(job, 0, QDMI_JOB_RESULT_CUSTOM2, 0,
+                                          nullptr, &serialized_size);
   if (status == QDMI_SUCCESS && serialized_size > 0) {
     std::string serialized_result(serialized_size - 1, '\0');
     status = PCVL_QDMI_device_job_get_results(
-        job, QDMI_JOB_RESULT_CUSTOM2, serialized_result.size() + 1,
+        job, 0, QDMI_JOB_RESULT_CUSTOM2, serialized_result.size() + 1,
         serialized_result.data(), nullptr);
     if (status == QDMI_SUCCESS) {
       std::cout << "\nSerialized Perceval results:\n"

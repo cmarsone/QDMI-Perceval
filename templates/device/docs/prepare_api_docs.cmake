@@ -24,17 +24,18 @@
 function(pcvl_rewrite_client_doc_references input output_variable)
   set(content "${input}")
   set(client_source
-      "https://github.com/Munich-Quantum-Software-Stack/QDMI/blob/1bc79f040ca57b31c8526cc9425478f8ceb632fe/include/qdmi/client.h"
+      "https://github.com/Munich-Quantum-Software-Stack/QDMI/blob/a980004460f8dc2cbadc4c745333ecf45ac99cc2/include/qdmi/client.h"
   )
   set(references
-      "client_interface|41|QDMI Client Interface"
-      "client_job_interface|580|QDMI Client Job Interface"
-      "QDMI_session_set_parameter|245|QDMI_session_set_parameter"
-      "QDMI_device_query_device_property|434|QDMI_device_query_device_property"
-      "QDMI_device_query_site_property|488|QDMI_device_query_site_property"
-      "QDMI_device_query_operation_property|573|QDMI_device_query_operation_property"
-      "QDMI_job_set_parameter|734|QDMI_job_set_parameter"
-      "QDMI_job_get_results|972|QDMI_job_get_results")
+      "client_interface|42|QDMI Client Interface"
+      "client_job_interface|630|QDMI Client Job Interface"
+      "QDMI_Device|97|QDMI_Device"
+      "QDMI_session_set_parameter|284|QDMI_session_set_parameter"
+      "QDMI_device_query_device_property|481|QDMI_device_query_device_property"
+      "QDMI_device_query_site_property|535|QDMI_device_query_site_property"
+      "QDMI_device_query_operation_property|623|QDMI_device_query_operation_property"
+      "QDMI_job_set_parameter|830|QDMI_job_set_parameter"
+      "QDMI_job_get_results|1212|QDMI_job_get_results")
   foreach(reference IN LISTS references)
     string(REPLACE "|" ";" fields "${reference}")
     list(GET fields 0 symbol)

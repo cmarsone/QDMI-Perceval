@@ -19,13 +19,17 @@
 
 from __future__ import annotations
 
+import json
 import sys
+from importlib.metadata import distribution
 from pathlib import Path
 
 import pytest
 
 from perceval.qdmi import (
+    PCVL_QDMI_CATALOG_PATH,
     PCVL_QDMI_CMAKE_DIR,
+    PCVL_QDMI_DEVICE_ID,
     PCVL_QDMI_INCLUDE_DIR,
     PCVL_QDMI_LIBRARY_PATH,
     __version__,
@@ -88,6 +92,27 @@ def test_library_path_is_a_shared_library_for_the_current_platform() -> None:
     """A linker import/static archive must never be selected as the runtime."""
     expected = "libqdmi-perceval.dylib" if sys.platform == "darwin" else "libqdmi-perceval.so"
     assert PCVL_QDMI_LIBRARY_PATH.name == expected
+
+
+def test_installed_manifest() -> None:
+    """The advertised catalogue identifies the bundled library and requires session configuration."""
+    entries = [
+        (entry.name, entry.value)
+        for entry in distribution("qdmi-perceval").entry_points
+        if entry.group == "mqt.core.qdmi.manifests"
+    ]
+    assert entries == [("perceval", "perceval.qdmi")]
+    assert PCVL_QDMI_CATALOG_PATH.is_absolute()
+    assert PCVL_QDMI_CATALOG_PATH.is_file()
+    assert PCVL_QDMI_DEVICE_ID == "perceval.default"
+    assert json.loads(PCVL_QDMI_CATALOG_PATH.read_text(encoding="utf-8")) == {
+        "schema-version": 1,
+        "qdmi": {
+            "devices": [
+                {"id": PCVL_QDMI_DEVICE_ID, "library": PCVL_QDMI_LIBRARY_PATH.name, "prefix": "PCVL"},
+            ],
+        },
+    }
 
 
 def test_runtime_lookup_rejects_ambiguous_or_static_artifacts(tmp_path: Path) -> None:

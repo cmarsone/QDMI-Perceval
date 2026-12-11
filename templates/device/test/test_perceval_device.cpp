@@ -17,6 +17,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
+#include "pcvl_qdmi/conformance.hpp"
 #include "pcvl_qdmi/device.h"
 #include "runtime.hpp"
 
@@ -32,6 +33,7 @@
 #include <new>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -171,8 +173,10 @@ protected:
   }
   static int set_program(PCVL_QDMI_Device_Job job,
                          const std::string &program = PROGRAM) {
-    return PCVL_QDMI_device_job_set_parameter(
-        job, QDMI_DEVICE_JOB_PARAMETER_PROGRAM, program.size(), program.data());
+    const size_t size = program.size() + 1;
+    const void *input = program.c_str();
+    return PCVL_QDMI_device_job_set_programs(
+        job, QDMI_PROGRAM_FORMAT_CUSTOM1, 1, &size, &input);
   }
   PCVL_QDMI_Device_Job submitted_job(const std::string &id = "job-123") {
     auto *job = new_job();
@@ -183,7 +187,7 @@ protected:
   }
   static int request_results(PCVL_QDMI_Device_Job job, QDMI_Job_Result result) {
     size_t size = 0;
-    return PCVL_QDMI_device_job_get_results(job, result, 0, nullptr, &size);
+    return PCVL_QDMI_device_job_get_results(job, 0, result, 0, nullptr, &size);
   }
   static int request_device_property(PCVL_QDMI_Device_Session s,
                                      QDMI_Device_Property prop) {
@@ -206,18 +210,15 @@ protected:
   }
   static std::string job_property(PCVL_QDMI_Device_Job job,
                                   QDMI_Device_Job_Property prop) {
-    const Reader read = [=](size_t size, void *value, size_t *size_ret) {
+    return read_string([=](size_t size, void *value, size_t *size_ret) {
       return PCVL_QDMI_device_job_query_property(job, prop, size, value,
                                                  size_ret);
-    };
-    if (prop == QDMI_DEVICE_JOB_PROPERTY_PROGRAM) {
-      size_t size = 0;
-      EXPECT_EQ(read(0, nullptr, &size), QDMI_SUCCESS);
-      std::string program(size, '\0');
-      EXPECT_EQ(read(size, program.data(), nullptr), QDMI_SUCCESS);
-      return program;
-    }
-    return read_string(read);
+    });
+  }
+  static std::string read_program(PCVL_QDMI_Device_Job job) {
+    return read_string([=](size_t size, void *value, size_t *size_ret) {
+      return PCVL_QDMI_device_job_get_program(job, 0, size, value, size_ret);
+    });
   }
   static std::string device_property(PCVL_QDMI_Device_Session s,
                                      QDMI_Device_Property prop) {
@@ -228,7 +229,7 @@ protected:
   }
   static std::string results(PCVL_QDMI_Device_Job job, QDMI_Job_Result result) {
     return read_string([=](size_t size, void *value, size_t *size_ret) {
-      return PCVL_QDMI_device_job_get_results(job, result, size, value,
+      return PCVL_QDMI_device_job_get_results(job, 0, result, size, value,
                                               size_ret);
     });
   }
@@ -249,14 +250,14 @@ TEST_F(PercevalDeviceTest, NullHandlesAndInvalidEnumsAreRejectedLocally) {
   EXPECT_EQ(PCVL_QDMI_device_session_create_device_job(session, nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   EXPECT_EQ(PCVL_QDMI_device_job_set_parameter(
-                nullptr, QDMI_DEVICE_JOB_PARAMETER_PROGRAM, 0, nullptr),
+                nullptr, QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM, 0, nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   EXPECT_EQ(PCVL_QDMI_device_job_submit(nullptr), QDMI_ERROR_INVALIDARGUMENT);
   EXPECT_EQ(PCVL_QDMI_device_job_cancel(nullptr), QDMI_ERROR_INVALIDARGUMENT);
   EXPECT_EQ(PCVL_QDMI_device_job_check(nullptr, nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   EXPECT_EQ(PCVL_QDMI_device_job_wait(nullptr, 0), QDMI_ERROR_INVALIDARGUMENT);
-  EXPECT_EQ(PCVL_QDMI_device_job_get_results(nullptr, QDMI_JOB_RESULT_CUSTOM1,
+  EXPECT_EQ(PCVL_QDMI_device_job_get_results(nullptr, 0, QDMI_JOB_RESULT_CUSTOM1,
                                              0, nullptr, nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   EXPECT_EQ(PCVL_QDMI_device_session_query_device_property(
@@ -269,7 +270,7 @@ TEST_F(PercevalDeviceTest, NullHandlesAndInvalidEnumsAreRejectedLocally) {
   EXPECT_EQ(PCVL_QDMI_device_job_query_property(
                 job, QDMI_DEVICE_JOB_PROPERTY_MAX, 0, nullptr, nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
-  EXPECT_EQ(PCVL_QDMI_device_job_get_results(job, QDMI_JOB_RESULT_MAX, 0,
+  EXPECT_EQ(PCVL_QDMI_device_job_get_results(job, 0, QDMI_JOB_RESULT_MAX, 0,
                                              nullptr, nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   EXPECT_TRUE(runtime->requests.empty());
@@ -308,12 +309,12 @@ TEST_F(PercevalDeviceTest, SessionAndJobSupportProbesDoNotMutateState) {
   EXPECT_EQ(set_string(session, QDMI_DEVICE_SESSION_PARAMETER_TOKEN, "other"),
             QDMI_ERROR_BADSTATE);
   auto *job = new_job();
-  for (const auto param : {QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT,
-                           QDMI_DEVICE_JOB_PARAMETER_PROGRAM,
-                           QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM}) {
-    EXPECT_EQ(PCVL_QDMI_device_job_set_parameter(job, param, 0, nullptr),
-              QDMI_SUCCESS);
-  }
+  EXPECT_EQ(PCVL_QDMI_device_job_set_parameter(
+                job, QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM, 0, nullptr),
+            QDMI_SUCCESS);
+  EXPECT_EQ(PCVL_QDMI_device_job_set_programs(
+                job, QDMI_PROGRAM_FORMAT_CUSTOM1, 1, nullptr, nullptr),
+            QDMI_SUCCESS);
   EXPECT_EQ(PCVL_QDMI_device_job_set_parameter(
                 job, QDMI_DEVICE_JOB_PARAMETER_CUSTOM1, 0, nullptr),
             QDMI_ERROR_NOTSUPPORTED);
@@ -377,23 +378,29 @@ TEST_F(PercevalDeviceTest, QueriesAndJobCreationRequireInitializedSession) {
   EXPECT_TRUE(runtime->requests.empty());
 }
 
-TEST_F(PercevalDeviceTest, ProgramFormatAndScalarParameterSizesAreValidated) {
+TEST_F(PercevalDeviceTest, SingleProgramFormatAndScalarSizesAreValidated) {
   auto *job = new_job();
-  auto format = QDMI_PROGRAM_FORMAT_CUSTOM1;
-  EXPECT_EQ(PCVL_QDMI_device_job_set_parameter(
-                job, QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT,
-                sizeof(format) - 1, &format),
+  const void *input = PROGRAM.c_str();
+  const auto unterminated_size = PROGRAM.size();
+  EXPECT_EQ(PCVL_QDMI_device_job_set_programs(
+                job, QDMI_PROGRAM_FORMAT_CUSTOM1, 1, &unterminated_size,
+                &input),
             QDMI_ERROR_INVALIDARGUMENT);
-  format = QDMI_PROGRAM_FORMAT_QASM2;
-  EXPECT_EQ(PCVL_QDMI_device_job_set_parameter(
-                job, QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT, sizeof(format),
-                &format),
+  EXPECT_EQ(PCVL_QDMI_device_job_set_programs(
+                job, QDMI_PROGRAM_FORMAT_QASM2, 1, nullptr, nullptr),
             QDMI_ERROR_NOTSUPPORTED);
-  format = QDMI_PROGRAM_FORMAT_CUSTOM1;
-  EXPECT_EQ(PCVL_QDMI_device_job_set_parameter(
-                job, QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT, sizeof(format),
-                &format),
-            QDMI_SUCCESS);
+  const auto size = PROGRAM.size() + 1;
+  const size_t sizes[]{size, size};
+  const void *const programs[]{input, input};
+  EXPECT_EQ(PCVL_QDMI_device_job_set_programs(
+                job, QDMI_PROGRAM_FORMAT_CUSTOM1, 2, sizes, programs),
+            QDMI_ERROR_NOTSUPPORTED);
+  EXPECT_EQ(PCVL_QDMI_device_job_set_programs(
+                job, QDMI_PROGRAM_FORMAT_CUSTOM1, 2, nullptr, nullptr),
+            QDMI_ERROR_NOTSUPPORTED);
+  EXPECT_EQ(PCVL_QDMI_device_job_set_programs(
+                job, QDMI_PROGRAM_FORMAT_CUSTOM1, 0, nullptr, nullptr),
+            QDMI_ERROR_INVALIDARGUMENT);
   size_t shots = 0;
   EXPECT_EQ(PCVL_QDMI_device_job_set_parameter(
                 job, QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM, sizeof(shots), &shots),
@@ -446,10 +453,12 @@ TEST_F(PercevalDeviceTest,
   auto *job = new_job();
   std::string program =
       R"({"pcvl_version":"1.0.0","payload":{"command":"sample_count","circuit":"mémoire \"α\" \\ test","max_samples":2},"extra":{"command":"wrong","nested":[{"text":"ok"}]},"job_name":"光子"})";
-  program.push_back('\0');
   ASSERT_EQ(set_program(job, program), QDMI_SUCCESS);
-  const auto normalized =
-      Json::parse(job_property(job, QDMI_DEVICE_JOB_PROPERTY_PROGRAM));
+  EXPECT_EQ(read_program(job), program);
+  runtime->push(201, R"({"job_id":"unicode"})");
+  ASSERT_EQ(PCVL_QDMI_device_job_submit(job), QDMI_SUCCESS);
+  ASSERT_TRUE(runtime->requests.back().body.has_value());
+  const auto normalized = Json::parse(*runtime->requests.back().body);
   EXPECT_EQ(normalized["platform_name"], "sim:ascella");
   EXPECT_EQ(normalized["payload"]["command"], "sample_count");
   EXPECT_EQ(normalized["payload"]["circuit"], "mémoire \"α\" \\ test");
@@ -462,9 +471,14 @@ TEST_F(PercevalDeviceTest,
        ProgramRejectsMalformedReplacementWithoutLosingPreviousValue) {
   auto *job = new_job();
   ASSERT_EQ(set_program(job), QDMI_SUCCESS);
-  const auto before = job_property(job, QDMI_DEVICE_JOB_PROPERTY_PROGRAM);
+  const auto before = read_program(job);
   EXPECT_EQ(set_program(job, "{"), QDMI_ERROR_INVALIDARGUMENT);
-  EXPECT_EQ(job_property(job, QDMI_DEVICE_JOB_PROPERTY_PROGRAM), before);
+  EXPECT_EQ(read_program(job), before);
+  runtime->push(201, R"({"job_id":"unchanged"})");
+  ASSERT_EQ(PCVL_QDMI_device_job_submit(job), QDMI_SUCCESS);
+  ASSERT_TRUE(runtime->requests.back().body.has_value());
+  const auto submitted = Json::parse(*runtime->requests.back().body);
+  EXPECT_EQ(submitted["job_name"], "test");
 }
 
 TEST_F(PercevalDeviceTest, ShotsOverrideIsIndependentOfSetterOrder) {
@@ -481,10 +495,7 @@ TEST_F(PercevalDeviceTest, ShotsOverrideIsIndependentOfSetterOrder) {
     if (shots_first) {
       ASSERT_EQ(set_program(job), QDMI_SUCCESS);
     }
-    EXPECT_EQ(
-        Json::parse(job_property(
-            job, QDMI_DEVICE_JOB_PROPERTY_PROGRAM))["payload"]["max_shots"],
-        shots);
+    EXPECT_EQ(read_program(job), PROGRAM);
     size_t actual = 0;
     size_t size = 0;
     EXPECT_EQ(PCVL_QDMI_device_job_query_property(
@@ -533,9 +544,9 @@ TEST_F(PercevalDeviceTest, SubmitUsesEffectiveJsonAndScopedJobId) {
   EXPECT_EQ(job_property(job, QDMI_DEVICE_JOB_PROPERTY_ID), "réel/id ?");
   EXPECT_EQ(PCVL_QDMI_device_job_submit(job), QDMI_ERROR_BADSTATE);
   EXPECT_EQ(set_program(job), QDMI_ERROR_BADSTATE);
-  EXPECT_EQ(PCVL_QDMI_device_job_set_parameter(
-                job, QDMI_DEVICE_JOB_PARAMETER_PROGRAM, 0, nullptr),
-            QDMI_SUCCESS);
+  EXPECT_EQ(PCVL_QDMI_device_job_set_programs(
+                job, QDMI_PROGRAM_FORMAT_CUSTOM1, 1, nullptr, nullptr),
+            QDMI_ERROR_BADSTATE);
 }
 
 TEST_F(PercevalDeviceTest, SubmissionAcceptsSuccessfulHttpCodes) {
@@ -762,7 +773,7 @@ TEST_F(PercevalDeviceTest, UnsupportedResultsNeverFetchStatusOrData) {
   for (const auto result :
        {QDMI_JOB_RESULT_STATEVECTOR_DENSE, QDMI_JOB_RESULT_CUSTOM3}) {
     EXPECT_EQ(
-        PCVL_QDMI_device_job_get_results(job, result, 0, nullptr, nullptr),
+        PCVL_QDMI_device_job_get_results(job, 0, result, 0, nullptr, nullptr),
         QDMI_ERROR_NOTSUPPORTED);
   }
   EXPECT_EQ(runtime->requests.size(), count);
@@ -772,13 +783,13 @@ TEST_F(PercevalDeviceTest, ResultsRequireActualSuccessfulCompletion) {
   auto *job = submitted_job();
   runtime->push(200, R"({"status":"running"})");
   EXPECT_EQ(request_results(job, QDMI_JOB_RESULT_CUSTOM1),
-            QDMI_ERROR_INVALIDARGUMENT);
+            QDMI_ERROR_BADSTATE);
   runtime->push(200, R"({"status":"error"})");
   EXPECT_EQ(request_results(job, QDMI_JOB_RESULT_CUSTOM1),
-            QDMI_ERROR_INVALIDARGUMENT);
+            QDMI_ERROR_BADSTATE);
   const auto count = runtime->requests.size();
   EXPECT_EQ(request_results(job, QDMI_JOB_RESULT_CUSTOM1),
-            QDMI_ERROR_INVALIDARGUMENT);
+            QDMI_ERROR_BADSTATE);
   EXPECT_EQ(runtime->requests.size(), count);
 }
 
@@ -981,11 +992,17 @@ TEST_F(PercevalDeviceTest, ProbesForRemotePropertiesAndResultsNeverUseHttp) {
   auto *job = new_job();
   for (const auto result : {QDMI_JOB_RESULT_CUSTOM1, QDMI_JOB_RESULT_CUSTOM2}) {
     EXPECT_EQ(
-        PCVL_QDMI_device_job_get_results(job, result, 0, nullptr, nullptr),
-        QDMI_SUCCESS);
+        PCVL_QDMI_device_job_get_results(job, 0, result, 0, nullptr, nullptr),
+        QDMI_ERROR_OUTOFRANGE);
+  }
+  ASSERT_EQ(set_program(job), QDMI_SUCCESS);
+  for (const auto result : {QDMI_JOB_RESULT_CUSTOM1, QDMI_JOB_RESULT_CUSTOM2}) {
+    EXPECT_EQ(
+        PCVL_QDMI_device_job_get_results(job, 0, result, 0, nullptr, nullptr),
+        QDMI_ERROR_BADSTATE);
   }
   for (const auto prop :
-       {QDMI_DEVICE_JOB_PROPERTY_ID, QDMI_DEVICE_JOB_PROPERTY_PROGRAM,
+       {QDMI_DEVICE_JOB_PROPERTY_ID, QDMI_DEVICE_JOB_PROPERTY_PROGRAMFORMAT,
         QDMI_DEVICE_JOB_PROPERTY_SHOTSNUM}) {
     EXPECT_EQ(
         PCVL_QDMI_device_job_query_property(job, prop, 0, nullptr, nullptr),
@@ -1047,27 +1064,26 @@ TEST_F(PercevalDeviceTest,
 }
 
 TEST_F(PercevalDeviceTest,
-       ProgramPropertyReturnsExactBytesAndRejectsShortBuffer) {
+       ProgramReadbackReturnsCopiedInputAndRejectsShortBuffer) {
   auto *job = new_job();
-  ASSERT_EQ(set_program(job), QDMI_SUCCESS);
-  const auto normalized = job_property(job, QDMI_DEVICE_JOB_PROPERTY_PROGRAM);
+  std::string input = PROGRAM;
+  ASSERT_EQ(set_program(job, input), QDMI_SUCCESS);
+  input.front() = '?';
   size_t size = 0;
-  ASSERT_EQ(PCVL_QDMI_device_job_query_property(
-                job, QDMI_DEVICE_JOB_PROPERTY_PROGRAM, 0, nullptr, &size),
+  ASSERT_EQ(PCVL_QDMI_device_job_get_program(job, 0, 0, nullptr, &size),
             QDMI_SUCCESS);
-  EXPECT_EQ(size, normalized.size());
+  EXPECT_EQ(size, PROGRAM.size() + 1);
   std::vector<char> value(size + 1, '!');
   EXPECT_EQ(
-      PCVL_QDMI_device_job_query_property(job, QDMI_DEVICE_JOB_PROPERTY_PROGRAM,
-                                          size - 1, value.data(), nullptr),
+      PCVL_QDMI_device_job_get_program(job, 0, size - 1, value.data(), nullptr),
       QDMI_ERROR_INVALIDARGUMENT);
   EXPECT_TRUE(
       std::all_of(value.begin(), value.end(), [](char c) { return c == '!'; }));
   EXPECT_EQ(
-      PCVL_QDMI_device_job_query_property(job, QDMI_DEVICE_JOB_PROPERTY_PROGRAM,
-                                          size, value.data(), nullptr),
+      PCVL_QDMI_device_job_get_program(job, 0, size, value.data(), nullptr),
       QDMI_SUCCESS);
-  EXPECT_EQ(std::string(value.data(), size), normalized);
+  EXPECT_EQ(std::string(value.data(), size - 1), PROGRAM);
+  EXPECT_EQ(value[size - 1], '\0');
   EXPECT_EQ(value.back(), '!');
 }
 
@@ -1076,18 +1092,18 @@ TEST_F(PercevalDeviceTest, ResultsUseExactNulTerminatedBufferContract) {
   runtime->push(200, R"({"status":"success"})");
   runtime->push(200, R"({"results":"éα"})");
   size_t size = 0;
-  ASSERT_EQ(PCVL_QDMI_device_job_get_results(job, QDMI_JOB_RESULT_CUSTOM2, 0,
+  ASSERT_EQ(PCVL_QDMI_device_job_get_results(job, 0, QDMI_JOB_RESULT_CUSTOM2, 0,
                                              nullptr, &size),
             QDMI_SUCCESS);
   EXPECT_EQ(size, std::string("éα").size() + 1);
   const auto requests = runtime->requests.size();
   std::vector<char> value(size, '!');
-  EXPECT_EQ(PCVL_QDMI_device_job_get_results(job, QDMI_JOB_RESULT_CUSTOM2,
+  EXPECT_EQ(PCVL_QDMI_device_job_get_results(job, 0, QDMI_JOB_RESULT_CUSTOM2,
                                              size - 1, value.data(), nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   EXPECT_TRUE(
       std::all_of(value.begin(), value.end(), [](char c) { return c == '!'; }));
-  EXPECT_EQ(PCVL_QDMI_device_job_get_results(job, QDMI_JOB_RESULT_CUSTOM2, size,
+  EXPECT_EQ(PCVL_QDMI_device_job_get_results(job, 0, QDMI_JOB_RESULT_CUSTOM2, size,
                                              value.data(), nullptr),
             QDMI_SUCCESS);
   EXPECT_EQ(std::string(value.data()), "éα");
@@ -1259,6 +1275,30 @@ TEST_F(PercevalDeviceTest, DeadlineSaturatesAtMaximumClockTimePoint) {
   EXPECT_EQ(runtime->now(), pcvl::Clock::time_point::max());
   EXPECT_EQ(runtime->requests.back().timeout, 5ms);
   EXPECT_TRUE(runtime->sleeps.empty());
+}
+
+TEST_F(PercevalDeviceTest, DeviceConformance) {
+  runtime->repeated_reply = FakeRuntime::Reply{
+      {pcvl::TransportError::None, 200,
+       R"({
+         "status":"available",
+         "specs":{"qdmi":{
+           "version":1,"encoding":"dual_rail","mode_count":4,
+           "qubits":[{"index":7,"modes":[0,1]},{"index":12,"modes":[2,3]}],
+           "operations":[{"name":"cz","qubits_num":2,"parameters_num":0,
+                          "sites":[[7,12]],"fidelity":0.95,"duration":100}],
+           "duration_unit":"ns"
+         }}
+       })"}};
+  qdmi::conformance::check_device(
+      session, QDMI_PROGRAM_FORMAT_CUSTOM1,
+      std::span{PROGRAM.c_str(), PROGRAM.size() + 1});
+  ASSERT_FALSE(runtime->requests.empty());
+  for (const auto &request : runtime->requests) {
+    EXPECT_EQ(request.method, "GET");
+    EXPECT_EQ(request.url,
+              "https://example.invalid/root/api/platforms/sim%3Aascella/processor");
+  }
 }
 
 } // namespace

@@ -12,7 +12,7 @@ access; the optional cloud test described below exercises Client → driver → 
 
 ## Driver configuration
 
-Set `QDMI_CONF` to the configuration file path before `QDMI_driver_init`. If the variable is absent,
+Set `QDMI_CONF` to the configuration file path before the first `QDMI_session_alloc`. If the variable is absent,
 the driver reads `qdmi.conf` in the current working directory. The configuration file must exist
 under the canonical current working directory or the user's existing home directory. The driver
 does not change `HOME`.
@@ -21,12 +21,15 @@ Each nonempty line has one of these forms:
 
 ```text
 library prefix
+library prefix device_id
 library PCVL base_url platform_name
 library PCVL base_url platform_name profile_file
 ```
 
-The two-token form remains compatible with other device prefixes. Only `PCVL` accepts the extended
-four- and five-token forms. Fields can be double-quoted; quote spaces, `#`, quotes, and backslashes
+The two- and three-token forms work with any device prefix. The third field sets the Client
+device ID. Existing lines without an explicit ID receive an ID derived from their order in the
+configuration. Only `PCVL` accepts the extended four- and five-token forms.
+Fields can be double-quoted; quote spaces, `#`, quotes, and backslashes
 using the `std::quoted` convention. A `#` outside a quoted field begins a comment. For example:
 
 ```text
@@ -80,12 +83,14 @@ also be used after initialization.
 
 Use the client API in this order:
 
-1. Call `QDMI_driver_init` after choosing `QDMI_CONF`.
-2. Allocate a session with `QDMI_session_alloc`; set token and optional Perceval overrides.
+1. Choose `QDMI_CONF`. The first `QDMI_session_alloc` initializes the driver. Applications may
+   also initialize this example driver explicitly with `QDMI_driver_init`.
+2. Allocate a session with `QDMI_session_alloc` and set its token and optional Perceval overrides.
 3. Call `QDMI_session_init` and enumerate `QDMI_SESSION_PROPERTY_DEVICES` using the two-call buffer
    pattern. Each returned `QDMI_Device` belongs to that client session.
-4. Query device capabilities, create a job, configure program format `CUSTOM1` and JSON `PROGRAM`,
-   submit once, then wait or check and retrieve results using `QDMI_job_*`.
+4. Query device capabilities, create a job, and call `QDMI_job_set_programs` with one
+   NUL-terminated JSON program in format `CUSTOM1`. Submit once, wait or check, then retrieve
+   results with `QDMI_job_get_results` at program index `0`.
 5. Free jobs, free the session, and call `QDMI_driver_shutdown`.
 
 All returned status codes must be checked. Library loading and device initialization are

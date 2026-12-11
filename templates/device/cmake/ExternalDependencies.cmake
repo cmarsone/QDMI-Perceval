@@ -22,18 +22,18 @@ set(FETCH_PACKAGES "")
 if(TARGET qdmi::qdmi)
   message(STATUS "[qdmi-perceval] Reusing the parent-provided QDMI target")
 else()
-  # This 1.3.0-dev revision is the API baseline used by the adapter. Do not
+  # This 1.4.1-dev revision is the API baseline used by the adapter. Do not
   # silently replace it with an installed release or a moving develop branch.
   set(PCVL_QDMI_SOURCE_URL
-      "https://github.com/Munich-Quantum-Software-Stack/QDMI/archive/1bc79f040ca57b31c8526cc9425478f8ceb632fe.tar.gz"
+      "https://github.com/Munich-Quantum-Software-Stack/QDMI/archive/a980004460f8dc2cbadc4c745333ecf45ac99cc2.tar.gz"
       CACHE STRING "Explicit QDMI source archive override")
   set(PCVL_QDMI_SOURCE_SHA256
-      "e31f9f6402843ea35c004bccbc4f0a4fa8af3e6c32d4a03dc3285556a23819f2"
+      "dd3c2960008021b8be9bac36773ec359b0218494704988a5119c4e2c5ab8857a"
       CACHE STRING "SHA256 of the explicitly selected QDMI source archive")
   if(NOT PCVL_QDMI_SOURCE_URL OR NOT PCVL_QDMI_SOURCE_SHA256)
     message(FATAL_ERROR "QDMI source archive and SHA256 must both be provided")
   endif()
-  set(QDMI_INSTALL OFF)
+  set(INSTALL_QDMI OFF)
   set(BUILD_QDMI_TESTS OFF)
   set(BUILD_QDMI_DOCS OFF)
   set(BUILD_QDMI_EXAMPLES OFF)
@@ -115,3 +115,10 @@ endif()
 
 # Make all declared dependencies available.
 FetchContent_MakeAvailable(${FETCH_PACKAGES})
+
+get_target_property(PCVL_QDMI_API_VERSION qdmi::qdmi VERSION)
+if(PCVL_QDMI_API_VERSION VERSION_LESS 1.4.1 OR
+   NOT PCVL_QDMI_API_VERSION VERSION_LESS 1.5)
+  message(FATAL_ERROR
+    "Perceval requires the QDMI 1.4.1 API baseline, got ${PCVL_QDMI_API_VERSION}. Use a fresh build directory or update the QDMI source override.")
+endif()

@@ -61,6 +61,10 @@ def validate_wheel(path: Path) -> None:
         if len(libraries) != 1:
             msg = f"Expected exactly one native runtime: {libraries}"
             raise ValueError(msg)
+        manifest = PurePosixPath(libraries[0]).with_name("qdmi-perceval.qdmi.json")
+        if str(manifest) not in names:
+            msg = f"Missing QDMI catalogue beside the native runtime: {manifest}"
+            raise ValueError(msg)
         for name in names:
             item = PurePosixPath(name)
             if item.is_absolute() or ".." in item.parts:
@@ -81,7 +85,7 @@ def validate_wheel(path: Path) -> None:
         if len(licenses) < 2:
             msg = "QDMI and nlohmann/json license notices must accompany the native runtime"
             raise ValueError(msg)
-    print(f"Validated {path.name}: native runtime, headers, CMake package, licenses, and platform tags")
+    print(f"Validated {path.name}: native runtime, QDMI catalogue, headers, CMake package, licenses, and platform tags")
 
 
 def main() -> None:

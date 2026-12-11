@@ -2,7 +2,12 @@ cmake_minimum_required(VERSION 3.24)
 project(perceval_installed_consumer LANGUAGES C CXX)
 
 enable_testing()
-find_package(qdmi-perceval 0.1 CONFIG REQUIRED)
+find_package(qdmi-perceval 0.2 CONFIG REQUIRED)
+
+get_target_property(pcvl_manifest qdmi-perceval::qdmi-perceval QDMI_MANIFEST_NAME)
+if(NOT pcvl_manifest STREQUAL "qdmi-perceval.qdmi.json")
+  message(FATAL_ERROR "The installed Device target must export its QDMI manifest")
+endif()
 
 add_executable(consumer_c consumer.c)
 target_compile_features(consumer_c PRIVATE c_std_11)

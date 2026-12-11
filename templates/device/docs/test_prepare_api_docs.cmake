@@ -31,6 +31,7 @@ int PCVL_QDMI_device_job_submit(PCVL_QDMI_Device_Job job);
 /// QDMI_device_query_operation_property through @ref client_interface
 /// "client interface" and @ref client_job_interface.
 /// Also @ref QDMI_session_set_parameter and @ref QDMI_device_query_site_property.
+/// A Client @ref QDMI_Device is distinct from a Device session.
 // @ref QDMI_job_set_parameter is an ordinary comment, not documentation.
 const char *literal = "@ref QDMI_job_get_results";
 const char *slashes = "/// @ref QDMI_job_set_parameter";
@@ -52,18 +53,19 @@ foreach(
 endforeach()
 
 set(client_source
-    "https://github.com/Munich-Quantum-Software-Stack/QDMI/blob/1bc79f040ca57b31c8526cc9425478f8ceb632fe/include/qdmi/client.h"
+    "https://github.com/Munich-Quantum-Software-Stack/QDMI/blob/a980004460f8dc2cbadc4c745333ecf45ac99cc2/include/qdmi/client.h"
 )
 foreach(
   line
-  41
-  245
-  434
-  488
-  573
-  580
-  734
-  972)
+  42
+  97
+  284
+  481
+  535
+  623
+  630
+  830
+  1212)
   string(FIND "${actual}" "${client_source}#L${line}" found)
   if(found EQUAL -1)
     message(FATAL_ERROR "Missing upstream Client reference at line ${line}")

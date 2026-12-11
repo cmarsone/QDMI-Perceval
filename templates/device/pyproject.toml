@@ -21,7 +21,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "qdmi-perceval"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.10"
 
 description = "Implementation of a QDMI Perceval device"
@@ -50,6 +50,9 @@ Issues = "https://github.com/Quandela/QDMI-Perceval/issues"
 
 [project.scripts]
 qdmi-perceval = "perceval.qdmi.__main__:main"
+
+[project.entry-points."mqt.core.qdmi.manifests"]
+perceval = "perceval.qdmi"
 
 [dependency-groups]
 test = [

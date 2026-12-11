@@ -2,7 +2,7 @@ name: Perceval CI
 
 on:
   push:
-    branches: [develop, 'codex/**']
+    branches: [develop, perceval-qdmi-integration, 'codex/**']
   pull_request:
     types: [opened, reopened, synchronize]
   merge_group:

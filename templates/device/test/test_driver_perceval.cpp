@@ -258,7 +258,7 @@ protected:
   }
   static Reader result_read(QDMI_Job job, QDMI_Job_Result result) {
     return [=](size_t n, void *out, size_t *required) {
-      return QDMI_job_get_results(job, result, n, out, required);
+      return QDMI_job_get_results(job, 0, result, n, out, required);
     };
   }
   static std::string text(const Reader &read) {
@@ -295,23 +295,41 @@ protected:
     }
     const std::string program =
         R"({"pcvl_version":"1.0.0","payload":{"command":"sample_count","max_shots":100}})";
-    EXPECT_EQ(QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_PROGRAM,
-                                     program.size(), program.data()),
+    const void *const input = program.c_str();
+    const size_t bytes = program.size() + 1;
+    EXPECT_EQ(QDMI_job_set_programs(job, QDMI_PROGRAM_FORMAT_CUSTOM1, 1, &bytes,
+                                    &input),
               QDMI_SUCCESS);
     return job;
   }
 };
 
 TEST_F(PercevalDriverTest,
-       LifecycleRejectsAllocationBeforeInitAndAllowsIdempotentShutdown) {
+       ClientAllocationInitializesDriverAndCanRetry) {
+  EXPECT_EQ(QDMI_driver_get_client_abi_version(), QDMI_CLIENT_ABI_VERSION);
   QDMI_Session session = nullptr;
-  EXPECT_EQ(QDMI_session_alloc(&session), QDMI_ERROR_BADSTATE);
+  EXPECT_EQ(QDMI_session_alloc(&session), QDMI_ERROR_FATAL);
   EXPECT_EQ(session, nullptr);
-  init_default_config();
+  EXPECT_EQ(loaded[0].references(), 1U);
+
+  write_config(entry(PCVL_TEST_DEVICE_PATH, " perceval.fixture"));
+  auto *allocated = allocate();
+  ASSERT_NE(allocated, nullptr);
+  EXPECT_EQ(set(allocated, QDMI_SESSION_PARAMETER_TOKEN, "fixture-token"),
+            QDMI_SUCCESS);
+  EXPECT_EQ(set(allocated, QDMI_SESSION_PARAMETER_CUSTOM1,
+                "https://configured.invalid"), QDMI_SUCCESS);
+  EXPECT_EQ(set(allocated, QDMI_SESSION_PARAMETER_CUSTOM2, "sim:configured"),
+            QDMI_SUCCESS);
+  ASSERT_EQ(QDMI_session_init(allocated), QDMI_SUCCESS);
+  EXPECT_EQ(text(device_read(single_device(allocated), QDMI_DEVICE_PROPERTY_ID)),
+            "perceval.fixture");
+
   EXPECT_EQ(QDMI_driver_init(), QDMI_ERROR_BADSTATE);
+  release_sessions();
   EXPECT_EQ(QDMI_driver_shutdown(), QDMI_SUCCESS);
   EXPECT_EQ(QDMI_driver_shutdown(), QDMI_SUCCESS);
-  EXPECT_EQ(QDMI_session_alloc(&session), QDMI_ERROR_BADSTATE);
+  EXPECT_EQ(loaded[0].references(), 1U);
 }
 
 TEST_F(PercevalDriverTest,
@@ -321,6 +339,7 @@ TEST_F(PercevalDriverTest,
   const auto device = single_device(session);
   EXPECT_EQ(text(device_read(device, QDMI_DEVICE_PROPERTY_NAME)),
             "sim:configured");
+  EXPECT_EQ(text(device_read(device, QDMI_DEVICE_PROPERTY_ID)), "device.1");
   EXPECT_EQ(array<size_t>(device_read(device, QDMI_DEVICE_PROPERTY_QUBITSNUM)),
             (std::vector<size_t>{2}));
   const auto sites =
@@ -343,6 +362,27 @@ TEST_F(PercevalDriverTest,
             QDMI_SUCCESS);
   EXPECT_EQ(arity, 1U);
   auto *job = new_job(device);
+  size_t count = 0;
+  EXPECT_EQ(QDMI_job_query_property(job, QDMI_JOB_PROPERTY_PROGRAMSNUM,
+                                    sizeof(count), &count, nullptr),
+            QDMI_SUCCESS);
+  EXPECT_EQ(count, 1U);
+  EXPECT_EQ(QDMI_job_set_programs(job, QDMI_PROGRAM_FORMAT_CUSTOM1, 2, nullptr,
+                                  nullptr),
+            QDMI_ERROR_NOTSUPPORTED);
+  const auto program = text([job](size_t n, void *out, size_t *required) {
+    return QDMI_job_get_program(job, 0, n, out, required);
+  });
+  ASSERT_FALSE(program.empty());
+  EXPECT_EQ(Json::parse(program)["payload"]["max_shots"], 100);
+  EXPECT_EQ(QDMI_job_get_program(job, 1, 0, nullptr, nullptr),
+            QDMI_ERROR_OUTOFRANGE);
+  QDMI_Job retrieved = nullptr;
+  EXPECT_EQ(QDMI_session_retrieve_job_by_id(device, "old-job", &retrieved),
+            QDMI_ERROR_NOTSUPPORTED);
+  EXPECT_EQ(retrieved, nullptr);
+  EXPECT_TRUE(runtime.requests.empty());
+
   const size_t shots = 5;
   ASSERT_EQ(QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_SHOTSNUM,
                                    sizeof(shots), &shots),
@@ -361,6 +401,9 @@ TEST_F(PercevalDriverTest,
   ASSERT_EQ(QDMI_job_wait(job, 5), QDMI_SUCCESS);
   runtime.push(
       200, Json{{"results", ":PCVL:BSCount:{|1,0,0,1>=2;|0,1,1,0>=3}"}}.dump());
+  EXPECT_EQ(QDMI_job_get_results(job, 1, QDMI_JOB_RESULT_HIST_KEYS, 0, nullptr,
+                                 nullptr),
+            QDMI_ERROR_OUTOFRANGE);
   EXPECT_EQ(text(result_read(job, QDMI_JOB_RESULT_HIST_KEYS)), "01,10");
   EXPECT_EQ(array<size_t>(result_read(job, QDMI_JOB_RESULT_HIST_VALUES)),
             (std::vector<size_t>{2, 3}));
@@ -552,12 +595,11 @@ TEST_F(PercevalDriverTest,
 TEST_F(PercevalDriverTest,
        ConfigSyntaxErrorsAbortInitializationInsteadOfBeingSkipped) {
   for (const std::string suffix :
-       {" PCVL only-one-extra", " PCVL https://x.invalid sim:x extra file",
+       {" PCVL \"\"", " PCVL https://x.invalid sim:x extra file",
         " PCVL \"unterminated", " PCVL!", ""}) {
     write_config(quote(PCVL_TEST_DEVICE_PATH) + suffix + "\n");
-    EXPECT_NE(QDMI_driver_init(), QDMI_SUCCESS);
     QDMI_Session session = nullptr;
-    EXPECT_EQ(QDMI_session_alloc(&session), QDMI_ERROR_BADSTATE);
+    EXPECT_NE(QDMI_session_alloc(&session), QDMI_SUCCESS);
     EXPECT_EQ(session, nullptr);
     EXPECT_EQ(QDMI_driver_shutdown(), QDMI_SUCCESS);
   }
@@ -588,9 +630,9 @@ TEST_F(PercevalDriverTest, ExtendedConfigurationIsReservedForPercevalPrefix) {
 TEST_F(PercevalDriverTest, FailedLibraryLoadIsTransactionalAndCanBeRetried) {
   write_config(entry() + quote((directory / "missing.dylib").string()) +
                " PCVL\n");
-  EXPECT_NE(QDMI_driver_init(), QDMI_SUCCESS);
   QDMI_Session session = nullptr;
-  EXPECT_EQ(QDMI_session_alloc(&session), QDMI_ERROR_BADSTATE);
+  EXPECT_NE(QDMI_session_alloc(&session), QDMI_SUCCESS);
+  EXPECT_EQ(session, nullptr);
   EXPECT_EQ(loaded[0].references(), 1U);
   init_default_config();
   EXPECT_EQ(devices(configured_client()).size(), 1U);
@@ -795,7 +837,7 @@ TEST_F(PercevalDriverTest, EmptyHistogramAcceptsNonNullZeroSizeValuesBuffer) {
   runtime.push(200, Json{{"results", ":PCVL:BSCount:{}"}}.dump());
   size_t dummy = 999;
   size_t required = 999;
-  EXPECT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_HIST_VALUES, 0, &dummy,
+  EXPECT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_HIST_VALUES, 0, &dummy,
                                  &required),
             QDMI_SUCCESS);
   EXPECT_EQ(required, 0U);
@@ -808,7 +850,8 @@ TEST_F(PercevalDriverTest, EmptyConfigIsAnErrorAndCanBeRepaired) {
   write_config("");
   EXPECT_EQ(QDMI_driver_init(), QDMI_ERROR_INVALIDARGUMENT);
   QDMI_Session session = nullptr;
-  EXPECT_EQ(QDMI_session_alloc(&session), QDMI_ERROR_BADSTATE);
+  EXPECT_EQ(QDMI_session_alloc(&session), QDMI_ERROR_INVALIDARGUMENT);
+  EXPECT_EQ(session, nullptr);
   init_default_config();
   EXPECT_EQ(devices(configured_client()).size(), 1U);
 }

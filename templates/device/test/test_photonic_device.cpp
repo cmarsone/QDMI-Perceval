@@ -201,7 +201,7 @@ protected:
   }
   static Reader result_read(PCVL_QDMI_Device_Job job, QDMI_Job_Result result) {
     return [=](size_t bytes, void *out, size_t *required) {
-      return PCVL_QDMI_device_job_get_results(job, result, bytes, out,
+      return PCVL_QDMI_device_job_get_results(job, 0, result, bytes, out,
                                               required);
     };
   }
@@ -227,9 +227,10 @@ protected:
     jobs.push_back(job);
     const std::string program =
         R"({"pcvl_version":"1.0.0","payload":{"command":"sample_count"}})";
-    EXPECT_EQ(PCVL_QDMI_device_job_set_parameter(
-                  job, QDMI_DEVICE_JOB_PARAMETER_PROGRAM, program.size(),
-                  program.data()),
+    const size_t size = program.size() + 1;
+    const void *input = program.c_str();
+    EXPECT_EQ(PCVL_QDMI_device_job_set_programs(
+                  job, QDMI_PROGRAM_FORMAT_CUSTOM1, 1, &size, &input),
               QDMI_SUCCESS);
     runtime->push(201, R"({"job_id":"photonic-job"})");
     EXPECT_EQ(PCVL_QDMI_device_job_submit(job), QDMI_SUCCESS);
@@ -701,17 +702,26 @@ TEST_F(PhotonicDeviceTest, ACountHistogramDoesNotInventAnIndividualShotOrder) {
 }
 
 TEST_F(PhotonicDeviceTest,
-       StandardResultProbesDoNotFetchDataOrRequireACompletedJob) {
+       StandardResultProbesRespectProgramAndJobStateWithoutFetchingData) {
   PCVL_QDMI_Device_Job job = nullptr;
   ASSERT_EQ(PCVL_QDMI_device_session_create_device_job(session, &job),
             QDMI_SUCCESS);
   jobs.push_back(job);
+  EXPECT_EQ(result_read(job, QDMI_JOB_RESULT_HIST_KEYS)(0, nullptr, nullptr),
+            QDMI_ERROR_OUTOFRANGE);
+  const std::string program =
+      R"({"pcvl_version":"1.0.0","payload":{"command":"sample_count"}})";
+  const size_t size = program.size() + 1;
+  const void *input = program.c_str();
+  ASSERT_EQ(PCVL_QDMI_device_job_set_programs(
+                job, QDMI_PROGRAM_FORMAT_CUSTOM1, 1, &size, &input),
+            QDMI_SUCCESS);
   for (const auto result :
        {QDMI_JOB_RESULT_SHOTS, QDMI_JOB_RESULT_HIST_KEYS,
         QDMI_JOB_RESULT_HIST_VALUES, QDMI_JOB_RESULT_PROBABILITIES_DENSE,
         QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS,
         QDMI_JOB_RESULT_PROBABILITIES_SPARSE_VALUES}) {
-    EXPECT_EQ(result_read(job, result)(0, nullptr, nullptr), QDMI_SUCCESS);
+    EXPECT_EQ(result_read(job, result)(0, nullptr, nullptr), QDMI_ERROR_BADSTATE);
   }
   for (const auto result : {QDMI_JOB_RESULT_STATEVECTOR_DENSE,
                             QDMI_JOB_RESULT_STATEVECTOR_SPARSE_KEYS,
@@ -887,7 +897,7 @@ TEST_F(PhotonicDeviceTest, StandardResultsStillRequireActualCompletedJob) {
   runtime->push(200, R"({"status":"running"})");
   size_t bytes = 0;
   EXPECT_EQ(result_read(job, QDMI_JOB_RESULT_HIST_KEYS)(0, nullptr, &bytes),
-            QDMI_ERROR_INVALIDARGUMENT);
+            QDMI_ERROR_BADSTATE);
   EXPECT_EQ(runtime->requests.size(), 2U);
 }
 

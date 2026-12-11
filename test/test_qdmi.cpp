@@ -442,51 +442,22 @@ TEST_P(QDMIImplementationTest, JobLifecycle) {
   EXPECT_EQ(QDMI_device_create_job(nullptr, &job), QDMI_ERROR_INVALIDARGUMENT);
   ASSERT_EQ(QDMI_device_create_job(device, &job), QDMI_SUCCESS);
 
-  // Test format support
-  EXPECT_EQ(
-      QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_PROGRAMFORMAT, 0, nullptr),
-      QDMI_SUCCESS);
-  QDMI_Program_Format format = QDMI_PROGRAM_FORMAT_MAX;
-  EXPECT_EQ(QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_PROGRAMFORMAT,
-                                   sizeof(QDMI_Program_Format), &format),
+  EXPECT_EQ(QDMI_job_set_programs(job, QDMI_PROGRAM_FORMAT_MAX, 1, nullptr,
+                                  nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
-
-  constexpr std::array supported_formats = {
-      QDMI_PROGRAM_FORMAT_QASM2, QDMI_PROGRAM_FORMAT_QIRBASESTRING,
-      QDMI_PROGRAM_FORMAT_QIRBASEMODULE, QDMI_PROGRAM_FORMAT_CALIBRATION};
-
-  for (const auto &supported_format : supported_formats) {
-    ASSERT_EQ(QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_PROGRAMFORMAT,
-                                     sizeof(QDMI_Program_Format),
-                                     &supported_format),
-              QDMI_SUCCESS);
-  }
-
   const auto fomac = FoMaC(device);
-  const auto formats = fomac.get_supported_program_formats();
-  for (const auto &program_format : formats) {
-    ASSERT_EQ(QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_PROGRAMFORMAT,
-                                     sizeof(QDMI_Program_Format),
-                                     &program_format),
+  for (const auto format : fomac.get_supported_program_formats()) {
+    EXPECT_EQ(QDMI_job_set_programs(job, format, 1, nullptr, nullptr),
               QDMI_SUCCESS);
   }
-
   constexpr std::array unsupported_formats = {
-      QDMI_PROGRAM_FORMAT_QASM3,
-      QDMI_PROGRAM_FORMAT_QIRADAPTIVESTRING,
-      QDMI_PROGRAM_FORMAT_QIRADAPTIVEMODULE,
-      QDMI_PROGRAM_FORMAT_QPY,
-      QDMI_PROGRAM_FORMAT_IQMJSON,
-      QDMI_PROGRAM_FORMAT_CUSTOM1,
-      QDMI_PROGRAM_FORMAT_CUSTOM2,
-      QDMI_PROGRAM_FORMAT_CUSTOM3,
-      QDMI_PROGRAM_FORMAT_CUSTOM4,
-      QDMI_PROGRAM_FORMAT_CUSTOM5};
-
-  for (const auto &unsupported_format : unsupported_formats) {
-    EXPECT_EQ(QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_PROGRAMFORMAT,
-                                     sizeof(QDMI_Program_Format),
-                                     &unsupported_format),
+      QDMI_PROGRAM_FORMAT_QASM3, QDMI_PROGRAM_FORMAT_QIRADAPTIVESTRING,
+      QDMI_PROGRAM_FORMAT_QIRADAPTIVEMODULE, QDMI_PROGRAM_FORMAT_QPY,
+      QDMI_PROGRAM_FORMAT_IQMJSON, QDMI_PROGRAM_FORMAT_CUSTOM1,
+      QDMI_PROGRAM_FORMAT_CUSTOM2, QDMI_PROGRAM_FORMAT_CUSTOM3,
+      QDMI_PROGRAM_FORMAT_CUSTOM4, QDMI_PROGRAM_FORMAT_CUSTOM5};
+  for (const auto format : unsupported_formats) {
+    EXPECT_EQ(QDMI_job_set_programs(job, format, 1, nullptr, nullptr),
               QDMI_ERROR_NOTSUPPORTED);
   }
 
@@ -506,10 +477,13 @@ TEST_P(QDMIImplementationTest, JobLifecycle) {
   EXPECT_EQ(QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_CUSTOM5, 0, nullptr),
             QDMI_ERROR_NOTSUPPORTED);
 
-  format = QDMI_PROGRAM_FORMAT_QASM2;
-  EXPECT_EQ(QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_PROGRAMFORMAT,
-                                   sizeof(QDMI_Program_Format), &format),
+  constexpr char program[] = "OPENQASM 2.0;";
+  const size_t program_size = sizeof(program);
+  const void *program_bytes = program;
+  ASSERT_EQ(QDMI_job_set_programs(job, QDMI_PROGRAM_FORMAT_QASM2, 1,
+                                  &program_size, &program_bytes),
             QDMI_SUCCESS);
+  QDMI_Program_Format format{};
   // The set parameter value must coincide with the value returned for the
   // respective property
   size_t size = 0;
@@ -544,8 +518,8 @@ TEST_P(QDMIImplementationTest, JobLifecycle) {
   EXPECT_EQ(QDMI_job_submit(nullptr), QDMI_ERROR_INVALIDARGUMENT);
   // Cannot get results from a job that is not done yet.
   EXPECT_EQ(
-      QDMI_job_get_results(job, QDMI_JOB_RESULT_SHOTS, 0, nullptr, nullptr),
-      QDMI_ERROR_INVALIDARGUMENT);
+      QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_SHOTS, 0, nullptr, nullptr),
+      QDMI_ERROR_BADSTATE);
   EXPECT_EQ(QDMI_job_check(job, nullptr), QDMI_ERROR_INVALIDARGUMENT);
   QDMI_Job_Status status{};
   EXPECT_EQ(QDMI_job_check(nullptr, &status), QDMI_ERROR_INVALIDARGUMENT);
@@ -596,13 +570,10 @@ measure q -> c;
   )";
   QDMI_Job job = nullptr;
   EXPECT_EQ(QDMI_device_create_job(dev, &job), QDMI_SUCCESS);
-  const auto format = QDMI_PROGRAM_FORMAT_QASM2;
-  EXPECT_EQ(QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_PROGRAMFORMAT,
-                                   sizeof(QDMI_Program_Format), &format),
-            QDMI_SUCCESS);
-  EXPECT_EQ(QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_PROGRAM,
-                                   TEST_CIRCUIT.size() + 1,
-                                   TEST_CIRCUIT.c_str()),
+  const size_t program_size = TEST_CIRCUIT.size() + 1;
+  const void *program_bytes = TEST_CIRCUIT.c_str();
+  EXPECT_EQ(QDMI_job_set_programs(job, QDMI_PROGRAM_FORMAT_QASM2, 1,
+                                  &program_size, &program_bytes),
             QDMI_SUCCESS);
   if (num_shots > 0) {
     EXPECT_EQ(QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_SHOTSNUM,
@@ -622,24 +593,24 @@ TEST_P(QDMIImplementationTest, GetResultsCornerCases) {
   QDMI_Job job = Submit_test_job(device);
 
   // The MAX parameter is not a valid value for any device
-  EXPECT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_MAX, 0, nullptr, nullptr),
+  EXPECT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_MAX, 0, nullptr, nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
 
   // The example devices do not support custom results
   EXPECT_EQ(
-      QDMI_job_get_results(job, QDMI_JOB_RESULT_CUSTOM1, 0, nullptr, nullptr),
+      QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_CUSTOM1, 0, nullptr, nullptr),
       QDMI_ERROR_NOTSUPPORTED);
   EXPECT_EQ(
-      QDMI_job_get_results(job, QDMI_JOB_RESULT_CUSTOM2, 0, nullptr, nullptr),
+      QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_CUSTOM2, 0, nullptr, nullptr),
       QDMI_ERROR_NOTSUPPORTED);
   EXPECT_EQ(
-      QDMI_job_get_results(job, QDMI_JOB_RESULT_CUSTOM3, 0, nullptr, nullptr),
+      QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_CUSTOM3, 0, nullptr, nullptr),
       QDMI_ERROR_NOTSUPPORTED);
   EXPECT_EQ(
-      QDMI_job_get_results(job, QDMI_JOB_RESULT_CUSTOM4, 0, nullptr, nullptr),
+      QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_CUSTOM4, 0, nullptr, nullptr),
       QDMI_ERROR_NOTSUPPORTED);
   EXPECT_EQ(
-      QDMI_job_get_results(job, QDMI_JOB_RESULT_CUSTOM5, 0, nullptr, nullptr),
+      QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_CUSTOM5, 0, nullptr, nullptr),
       QDMI_ERROR_NOTSUPPORTED);
 }
 
@@ -651,10 +622,10 @@ TEST_P(QDMIImplementationTest, GetShots) {
   const size_t shots_num = 64;
   QDMI_Job job = Submit_test_job(device, shots_num);
   size_t size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_SHOTS, 0, nullptr, &size),
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_SHOTS, 0, nullptr, &size),
             QDMI_SUCCESS);
   std::string shots(static_cast<std::size_t>(size - 1), '\0');
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_SHOTS, size, shots.data(),
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_SHOTS, size, shots.data(),
                                  nullptr),
             QDMI_SUCCESS);
   std::vector<std::string> shots_vec;
@@ -678,10 +649,10 @@ TEST_P(QDMIImplementationTest, GetHistogram) {
 
   size_t size = 0;
   ASSERT_EQ(
-      QDMI_job_get_results(job, QDMI_JOB_RESULT_HIST_KEYS, 0, nullptr, &size),
+      QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_HIST_KEYS, 0, nullptr, &size),
       QDMI_SUCCESS);
   std::string key_list(size - 1, '\0');
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_HIST_KEYS, size,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_HIST_KEYS, size,
                                  key_list.data(), nullptr),
             QDMI_SUCCESS);
   std::vector<std::string> key_vec;
@@ -698,13 +669,13 @@ TEST_P(QDMIImplementationTest, GetHistogram) {
   }
 
   size_t val_size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_HIST_VALUES, 0, nullptr,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_HIST_VALUES, 0, nullptr,
                                  &val_size),
             QDMI_SUCCESS);
   ASSERT_EQ(val_size / sizeof(size_t), key_vec.size());
 
   std::vector<size_t> val_vec(key_vec.size());
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_HIST_VALUES, val_size,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_HIST_VALUES, val_size,
                                  val_vec.data(), nullptr),
             QDMI_SUCCESS);
 
@@ -730,14 +701,14 @@ TEST_P(QDMIImplementationTest, GetStateDense) {
   QDMI_Job job = Submit_test_job(device);
 
   size_t state_size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_DENSE, 0,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_DENSE, 0,
                                  nullptr, &state_size),
             QDMI_SUCCESS);
   const size_t vec_length = state_size / sizeof(double);
   ASSERT_EQ(vec_length % 2, 0) << "State vector must contain pairs of values";
 
   std::vector<double> state_vector(vec_length);
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_DENSE,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_DENSE,
                                  state_size, state_vector.data(), nullptr),
             QDMI_SUCCESS);
 
@@ -764,11 +735,11 @@ TEST_P(QDMIImplementationTest, GetStateSparse) {
   const auto fomac = FoMaC(device);
   QDMI_Job job = Submit_test_job(device);
   size_t size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_KEYS,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_KEYS,
                                  0, nullptr, &size),
             QDMI_SUCCESS);
   std::string key_list(size - 1, '\0');
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_KEYS,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_KEYS,
                                  size, key_list.data(), nullptr),
             QDMI_SUCCESS);
   std::vector<std::string> key_vec;
@@ -785,13 +756,13 @@ TEST_P(QDMIImplementationTest, GetStateSparse) {
   }
 
   size_t val_size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_VALUES,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_VALUES,
                                  0, nullptr, &val_size),
             QDMI_SUCCESS);
   ASSERT_EQ(val_size / 2 / sizeof(double), key_vec.size());
 
   std::vector<std::complex<double>> val_vec(key_vec.size());
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_VALUES,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_VALUES,
                                  val_size, val_vec.data(), nullptr),
             QDMI_SUCCESS);
 
@@ -812,7 +783,7 @@ TEST_P(QDMIImplementationTest, GetProbsDense) {
   QDMI_Job job = Submit_test_job(device);
 
   std::vector<double> prob_vector(1ULL << fomac.get_qubits_num());
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_PROBABILITIES_DENSE,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_PROBABILITIES_DENSE,
                                  sizeof(double) * prob_vector.size(),
                                  prob_vector.data(), nullptr),
             QDMI_SUCCESS);
@@ -834,11 +805,11 @@ TEST_P(QDMIImplementationTest, GetProbsSparse) {
   QDMI_Job job = Submit_test_job(device);
 
   size_t size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS,
                                  0, nullptr, &size),
             QDMI_SUCCESS);
   std::string key_list(size - 1, '\0');
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS,
                                  size, key_list.data(), nullptr),
             QDMI_SUCCESS);
   std::vector<std::string> key_vec;
@@ -855,14 +826,14 @@ TEST_P(QDMIImplementationTest, GetProbsSparse) {
   }
 
   size_t val_size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job,
+  ASSERT_EQ(QDMI_job_get_results(job, 0,
                                  QDMI_JOB_RESULT_PROBABILITIES_SPARSE_VALUES, 0,
                                  nullptr, &val_size),
             QDMI_SUCCESS);
   ASSERT_EQ(val_size / sizeof(double), key_vec.size());
 
   std::vector<double> val_vec(key_vec.size());
-  ASSERT_EQ(QDMI_job_get_results(job,
+  ASSERT_EQ(QDMI_job_get_results(job, 0,
                                  QDMI_JOB_RESULT_PROBABILITIES_SPARSE_VALUES,
                                  val_size, val_vec.data(), nullptr),
             QDMI_SUCCESS);
@@ -882,10 +853,10 @@ TEST_P(QDMIImplementationTest, GetShotsBufferTooSmall) {
   }
   QDMI_Job job = Submit_test_job(device, 64);
   size_t size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_SHOTS, 0, nullptr, &size),
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_SHOTS, 0, nullptr, &size),
             QDMI_SUCCESS);
   std::vector<char> buffer(size - 1); // Buffer too small
-  EXPECT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_SHOTS, buffer.size(),
+  EXPECT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_SHOTS, buffer.size(),
                                  buffer.data(), nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   QDMI_job_free(job);
@@ -898,10 +869,10 @@ TEST_P(QDMIImplementationTest, GetHistogramKeysBufferTooSmall) {
   QDMI_Job job = Submit_test_job(device, 64);
   size_t size = 0;
   ASSERT_EQ(
-      QDMI_job_get_results(job, QDMI_JOB_RESULT_HIST_KEYS, 0, nullptr, &size),
+      QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_HIST_KEYS, 0, nullptr, &size),
       QDMI_SUCCESS);
   std::vector<char> buffer(size - 1); // Buffer too small
-  EXPECT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_HIST_KEYS, buffer.size(),
+  EXPECT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_HIST_KEYS, buffer.size(),
                                  buffer.data(), nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   QDMI_job_free(job);
@@ -914,10 +885,10 @@ TEST_P(QDMIImplementationTest, GetHistogramValuesBufferTooSmall) {
   QDMI_Job job = Submit_test_job(device, 64);
   size_t size = 0;
   ASSERT_EQ(
-      QDMI_job_get_results(job, QDMI_JOB_RESULT_HIST_VALUES, 0, nullptr, &size),
+      QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_HIST_VALUES, 0, nullptr, &size),
       QDMI_SUCCESS);
   std::vector<char> buffer(size - 1); // Buffer too small
-  EXPECT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_HIST_VALUES,
+  EXPECT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_HIST_VALUES,
                                  buffer.size(), buffer.data(), nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   QDMI_job_free(job);
@@ -929,11 +900,11 @@ TEST_P(QDMIImplementationTest, GetStateDenseBufferTooSmall) {
   }
   QDMI_Job job = Submit_test_job(device);
   size_t size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_DENSE, 0,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_DENSE, 0,
                                  nullptr, &size),
             QDMI_SUCCESS);
   std::vector<char> buffer(size - 1); // Buffer too small
-  EXPECT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_DENSE,
+  EXPECT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_DENSE,
                                  buffer.size(), buffer.data(), nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   QDMI_job_free(job);
@@ -945,11 +916,11 @@ TEST_P(QDMIImplementationTest, GetStateSparseKeysBufferTooSmall) {
   }
   QDMI_Job job = Submit_test_job(device);
   size_t size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_KEYS,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_KEYS,
                                  0, nullptr, &size),
             QDMI_SUCCESS);
   std::vector<char> buffer(size - 1); // Buffer too small
-  EXPECT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_KEYS,
+  EXPECT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_KEYS,
                                  buffer.size(), buffer.data(), nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   QDMI_job_free(job);
@@ -961,11 +932,11 @@ TEST_P(QDMIImplementationTest, GetStateSparseValuesBufferTooSmall) {
   }
   QDMI_Job job = Submit_test_job(device);
   size_t size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_VALUES,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_VALUES,
                                  0, nullptr, &size),
             QDMI_SUCCESS);
   std::vector<char> buffer(size - 1); // Buffer too small
-  EXPECT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_VALUES,
+  EXPECT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_STATEVECTOR_SPARSE_VALUES,
                                  buffer.size(), buffer.data(), nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   QDMI_job_free(job);
@@ -977,11 +948,11 @@ TEST_P(QDMIImplementationTest, GetProbsDenseBufferTooSmall) {
   }
   QDMI_Job job = Submit_test_job(device);
   size_t size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_PROBABILITIES_DENSE, 0,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_PROBABILITIES_DENSE, 0,
                                  nullptr, &size),
             QDMI_SUCCESS);
   std::vector<char> buffer(size - 1); // Buffer too small
-  EXPECT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_PROBABILITIES_DENSE,
+  EXPECT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_PROBABILITIES_DENSE,
                                  buffer.size(), buffer.data(), nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   QDMI_job_free(job);
@@ -993,11 +964,11 @@ TEST_P(QDMIImplementationTest, GetProbsSparseKeysBufferTooSmall) {
   }
   QDMI_Job job = Submit_test_job(device);
   size_t size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS,
+  ASSERT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS,
                                  0, nullptr, &size),
             QDMI_SUCCESS);
   std::vector<char> buffer(size - 1); // Buffer too small
-  EXPECT_EQ(QDMI_job_get_results(job, QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS,
+  EXPECT_EQ(QDMI_job_get_results(job, 0, QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS,
                                  buffer.size(), buffer.data(), nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
   QDMI_job_free(job);
@@ -1009,12 +980,12 @@ TEST_P(QDMIImplementationTest, GetProbsSparseValuesBufferTooSmall) {
   }
   QDMI_Job job = Submit_test_job(device);
   size_t size = 0;
-  ASSERT_EQ(QDMI_job_get_results(job,
+  ASSERT_EQ(QDMI_job_get_results(job, 0,
                                  QDMI_JOB_RESULT_PROBABILITIES_SPARSE_VALUES, 0,
                                  nullptr, &size),
             QDMI_SUCCESS);
   std::vector<char> buffer(size - 1); // Buffer too small
-  EXPECT_EQ(QDMI_job_get_results(job,
+  EXPECT_EQ(QDMI_job_get_results(job, 0,
                                  QDMI_JOB_RESULT_PROBABILITIES_SPARSE_VALUES,
                                  buffer.size(), buffer.data(), nullptr),
             QDMI_ERROR_INVALIDARGUMENT);
@@ -1110,38 +1081,6 @@ TEST_P(QDMIImplementationTest, SessionQuerySessionProperty) {
                 session, QDMI_SESSION_PROPERTY_DEVICES, devices_size,
                 static_cast<void *>(devices_vec.data()), nullptr),
             QDMI_SUCCESS);
-}
-
-TEST_P(QDMIImplementationTest, SupportsCalibration) {
-  if (mode == TEST_SESSION_MODE::READONLY) {
-    GTEST_SKIP() << "Skipping test for read-only session";
-  }
-  QDMI_Job job = nullptr;
-  QDMI_Program_Format format = QDMI_PROGRAM_FORMAT_CALIBRATION;
-  QDMI_device_create_job(device, &job);
-  const auto ret = QDMI_job_set_parameter(job, QDMI_JOB_PARAMETER_PROGRAMFORMAT,
-                                          sizeof(QDMI_Program_Format), &format);
-  EXPECT_EQ(ret, QDMI_SUCCESS);
-  EXPECT_EQ(QDMI_job_submit(job), QDMI_SUCCESS);
-}
-
-TEST_P(QDMIImplementationTest, NeedsCalibration) {
-  size_t needs_calibration = 0;
-  const auto ret = QDMI_device_query_device_property(
-      device, QDMI_DEVICE_PROPERTY_NEEDSCALIBRATION, sizeof(size_t),
-      &needs_calibration, nullptr);
-  EXPECT_EQ(ret, QDMI_SUCCESS);
-  EXPECT_EQ(needs_calibration, 0);
-}
-
-TEST_P(QDMIImplementationTest, QueryPulseSupportLevel) {
-  QDMI_Device_Pulse_Support_Level pulse_support_level =
-      QDMI_DEVICE_PULSE_SUPPORT_LEVEL_NONE;
-  const auto ret = QDMI_device_query_device_property(
-      device, QDMI_DEVICE_PROPERTY_PULSESUPPORT,
-      sizeof(QDMI_Device_Pulse_Support_Level), &pulse_support_level, nullptr);
-  EXPECT_EQ(ret, QDMI_SUCCESS);
-  EXPECT_EQ(pulse_support_level, QDMI_DEVICE_PULSE_SUPPORT_LEVEL_NONE);
 }
 
 // Standalone tests for driver library loading corner cases

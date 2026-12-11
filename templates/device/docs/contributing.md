@@ -7,7 +7,7 @@ consistent with the implementation. The full contributor policy is in the source
 
 ## Offline checks
 
-From the repository root, configure and build the native tests with CMake 3.24+ and a C++20
+From the repository root, configure and build the native tests with CMake 3.28+ and a C++20
 compiler. libcurl 7.62+ development files and zlib development files are required.
 
 ```console

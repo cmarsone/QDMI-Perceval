@@ -21,7 +21,7 @@ import argparse
 import sys
 from functools import partial
 
-from . import PCVL_QDMI_CMAKE_DIR, PCVL_QDMI_INCLUDE_DIR, PCVL_QDMI_LIBRARY_PATH, __version__
+from . import PCVL_QDMI_CATALOG_PATH, PCVL_QDMI_CMAKE_DIR, PCVL_QDMI_INCLUDE_DIR, PCVL_QDMI_LIBRARY_PATH, __version__
 
 
 def main() -> None:
@@ -31,7 +31,7 @@ def main() -> None:
 
     .. code-block:: bash
 
-        qdmi-perceval [--version] [--include_dir] [--cmake_dir] [--lib_path]
+        qdmi-perceval [--version] [--include_dir] [--cmake_dir] [--lib_path] [--catalog_path]
 
     It provides the following command line options:
 
@@ -39,6 +39,7 @@ def main() -> None:
     - :code:`--include_dir`: Print the path to the qdmi-perceval C/C++ include directory.
     - :code:`--cmake_dir`: Print the path to the qdmi-perceval CMake module directory.
     - :code:`--lib_path`: Print the path to the qdmi-perceval shared library.
+    - :code:`--catalog_path`: Print the path to the installed QDMI device catalogue.
     """
     make_parser = partial(
         argparse.ArgumentParser,
@@ -70,6 +71,11 @@ def main() -> None:
         action="store_true",
         help="Print the path to the qdmi-perceval shared library",
     )
+    group.add_argument(
+        "--catalog_path",
+        action="store_true",
+        help="Print the path to the installed QDMI device catalogue",
+    )
 
     args = parser.parse_args()
 
@@ -79,6 +85,8 @@ def main() -> None:
         print(PCVL_QDMI_CMAKE_DIR)
     elif args.lib_path:
         print(PCVL_QDMI_LIBRARY_PATH)
+    elif args.catalog_path:
+        print(PCVL_QDMI_CATALOG_PATH)
     else:
         parser.print_help()
 

@@ -1,12 +1,12 @@
 /*
- * Copyright (c) 2024 - 2025 Munich Quantum Software Stack Project
+ * Copyright (c) 2024 - 2026 QDMI Maintainers
  * All rights reserved.
  *
  * Licensed under the Apache License v2.0 with LLVM Exceptions (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- * https://github.com/Munich-Quantum-Software-Stack/QDMI/blob/develop/LICENSE.md
+ * https://llvm.org/LICENSE.txt
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
@@ -45,11 +45,11 @@ extern "C" {
  *
  * A simple example of an implementation is a struct that merely contains the
  * site ID, which can be used to identify the site.
- * ```
+ * @code{.cpp}
  * struct QDMI_Site_impl_d {
  *   size_t id;
  * };
- * ```
+ * @endcode
  */
 typedef struct QDMI_Site_impl_d *QDMI_Site;
 
@@ -58,17 +58,17 @@ typedef struct QDMI_Site_impl_d *QDMI_Site;
  * @details An opaque pointer to an implementation of the QDMI operation
  * concept. An operation generally represents any instruction that can be
  * executed on a device. This includes gates, measurements, classical control
- * flow elements, movement of qubits, pulse-level instructions, etc.
+ * flow elements, and movement of qubits.
  * Each implementation of the @ref device_interface "QDMI Device Interface"
  * defines the actual implementation of the concept.
  *
  * A simple example of an implementation is a struct that merely contains the
  * name of the operation, which can be used to identify the operation.
- * ```
+ * @code{.cpp}
  * struct QDMI_Operation_impl_d {
  *   std::string name;
  * };
- * ```
+ * @endcode
  */
 typedef struct QDMI_Operation_impl_d *QDMI_Operation;
 

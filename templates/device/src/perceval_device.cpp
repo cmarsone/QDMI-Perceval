@@ -299,10 +299,11 @@ struct PCVL_QDMI_Device_Session_impl_d {
 struct PCVL_QDMI_Device_Job_impl_d {
   // The caller must retain the session until all its jobs have been freed.
   PCVL_QDMI_Device_Session session = nullptr;
-  QDMI_Program_Format format = QDMI_PROGRAM_FORMAT_CUSTOM1;
   QDMI_Job_Status status = QDMI_JOB_STATUS_CREATED;
   std::string job_id;
-  std::string program;
+  // Keep the copied input for QDMI readback, separate from the RPC body.
+  std::string program_input;
+  std::string normalized_program;
   std::optional<size_t> shots_override;
   std::optional<size_t> effective_shots;
   std::optional<Json> result_response;
@@ -737,7 +738,97 @@ int PCVL_QDMI_device_session_create_device_job(PCVL_QDMI_Device_Session session,
 }
 PCVL_CATCH_ERRORS
 
+int PCVL_QDMI_device_session_retrieve_device_job_by_id(
+    PCVL_QDMI_Device_Session session, const char *job_id,
+    PCVL_QDMI_Device_Job *job) {
+  if (job != nullptr) {
+    *job = nullptr;
+  }
+  if (session == nullptr || job == nullptr || job_id == nullptr ||
+      *job_id == '\0') {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (session->status != SessionStatus::Initialized) {
+    return QDMI_ERROR_BADSTATE;
+  }
+  return QDMI_ERROR_NOTSUPPORTED;
+}
+
 void PCVL_QDMI_device_job_free(PCVL_QDMI_Device_Job job) { delete job; }
+
+int PCVL_QDMI_device_job_set_programs(PCVL_QDMI_Device_Job job,
+                                     QDMI_Program_Format format, size_t count,
+                                     const size_t *sizes,
+                                     const void *const *programs) try {
+  if (job == nullptr || count == 0 ||
+      !valid_enum(format, QDMI_PROGRAM_FORMAT_MAX, QDMI_PROGRAM_FORMAT_CUSTOM1,
+                  QDMI_PROGRAM_FORMAT_CUSTOM5)) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (job->status != QDMI_JOB_STATUS_CREATED) {
+    return QDMI_ERROR_BADSTATE;
+  }
+  if (format != QDMI_PROGRAM_FORMAT_CUSTOM1 || count != 1) {
+    return QDMI_ERROR_NOTSUPPORTED;
+  }
+  if (programs == nullptr) {
+    return QDMI_SUCCESS;
+  }
+  if (sizes == nullptr || sizes[0] == 0 || programs[0] == nullptr) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  const auto *text = static_cast<const char *>(programs[0]);
+  if (text[sizes[0] - 1] != '\0') {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  const std::string_view input{text, sizes[0] - 1};
+  auto program = parse_object(input);
+  if (!program) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  std::optional<size_t> shots;
+  const auto rc = normalize_program(*program, job, shots);
+  if (rc != QDMI_SUCCESS) {
+    return rc;
+  }
+  auto serialized = program->dump();
+  std::string copied(input);
+  job->program_input = std::move(copied);
+  job->normalized_program = std::move(serialized);
+  job->effective_shots = shots;
+  return QDMI_SUCCESS;
+}
+PCVL_CATCH_ERRORS
+
+int PCVL_QDMI_device_job_get_program(PCVL_QDMI_Device_Job job,
+                                    size_t program_index, size_t size,
+                                    void *data, size_t *size_ret) {
+  if (job == nullptr) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (job->program_input.empty()) {
+    return QDMI_ERROR_BADSTATE;
+  }
+  if (program_index != 0) {
+    return QDMI_ERROR_OUTOFRANGE;
+  }
+  return copy_string(job->program_input, size, data, size_ret);
+}
+
+int PCVL_QDMI_device_job_get_program_status(PCVL_QDMI_Device_Job job,
+                                           size_t program_index,
+                                           QDMI_Job_Status * /*status*/) {
+  if (job == nullptr) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (job->program_input.empty()) {
+    return QDMI_ERROR_BADSTATE;
+  }
+  if (program_index != 0) {
+    return QDMI_ERROR_OUTOFRANGE;
+  }
+  return QDMI_ERROR_NOTSUPPORTED;
+}
 
 int PCVL_QDMI_device_job_set_parameter(PCVL_QDMI_Device_Job job,
                                        QDMI_Device_Job_Parameter param,
@@ -748,9 +839,7 @@ int PCVL_QDMI_device_job_set_parameter(PCVL_QDMI_Device_Job job,
                   QDMI_DEVICE_JOB_PARAMETER_CUSTOM5)) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-  if (param != QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT &&
-      param != QDMI_DEVICE_JOB_PARAMETER_PROGRAM &&
-      param != QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM) {
+  if (param != QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM) {
     return QDMI_ERROR_NOTSUPPORTED;
   }
   if (value == nullptr) {
@@ -759,59 +848,23 @@ int PCVL_QDMI_device_job_set_parameter(PCVL_QDMI_Device_Job job,
   if (job->status != QDMI_JOB_STATUS_CREATED) {
     return QDMI_ERROR_BADSTATE;
   }
-  switch (param) {
-  case QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT: {
-    if (size != sizeof(QDMI_Program_Format)) {
-      return QDMI_ERROR_INVALIDARGUMENT;
-    }
-    QDMI_Program_Format format{};
-    std::memcpy(&format, value, sizeof(format));
-    if (format != QDMI_PROGRAM_FORMAT_CUSTOM1) {
-      return QDMI_ERROR_NOTSUPPORTED;
-    }
-    job->format = format;
-    return QDMI_SUCCESS;
+  if (size != sizeof(size_t)) {
+    return QDMI_ERROR_INVALIDARGUMENT;
   }
-  case QDMI_DEVICE_JOB_PARAMETER_PROGRAM: {
-    const auto text = parameter_string(size, value);
-    auto program = parse_object(text);
-    if (!program) {
-      return QDMI_ERROR_INVALIDARGUMENT;
-    }
-    std::optional<size_t> shots;
-    const auto rc = normalize_program(*program, job, shots);
-    if (rc != QDMI_SUCCESS) {
-      return rc;
-    }
-    auto serialized = program->dump();
-    job->program = std::move(serialized);
-    job->effective_shots = shots;
-    return QDMI_SUCCESS;
+  size_t shots = 0;
+  std::memcpy(&shots, value, sizeof(shots));
+  if (shots == 0) {
+    return QDMI_ERROR_INVALIDARGUMENT;
   }
-  case QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM: {
-    if (size != sizeof(size_t)) {
-      return QDMI_ERROR_INVALIDARGUMENT;
-    }
-    size_t shots = 0;
-    std::memcpy(&shots, value, sizeof(shots));
-    if (shots == 0) {
-      return QDMI_ERROR_INVALIDARGUMENT;
-    }
-    // Prepare the complete update before changing the job (strong guarantee).
-    auto serialized = job->program;
-    if (!serialized.empty()) {
-      auto program = Json::parse(serialized);
-      program["payload"]["max_shots"] = shots;
-      serialized = program.dump();
-    }
-    job->program = std::move(serialized);
-    job->shots_override = shots;
-    job->effective_shots = shots;
-    return QDMI_SUCCESS;
+  // Prepare the complete update before changing the job (strong guarantee).
+  if (!job->normalized_program.empty()) {
+    auto program = Json::parse(job->normalized_program);
+    program["payload"]["max_shots"] = shots;
+    job->normalized_program = program.dump();
   }
-  default:
-    return QDMI_ERROR_NOTSUPPORTED;
-  }
+  job->shots_override = shots;
+  job->effective_shots = shots;
+  return QDMI_SUCCESS;
 }
 PCVL_CATCH_ERRORS
 
@@ -832,18 +885,13 @@ int PCVL_QDMI_device_job_query_property(PCVL_QDMI_Device_Job job,
     }
     return copy_string(job->job_id, size, value, size_ret);
   case QDMI_DEVICE_JOB_PROPERTY_PROGRAMFORMAT:
-    return copy_scalar(job->format, size, value, size_ret);
-  case QDMI_DEVICE_JOB_PROPERTY_PROGRAM:
-    if (size_ret != nullptr) {
-      *size_ret = job->program.size();
-    }
-    if (value != nullptr) {
-      if (size < job->program.size()) {
-        return QDMI_ERROR_INVALIDARGUMENT;
-      }
-      std::memcpy(value, job->program.data(), job->program.size());
-    }
-    return QDMI_SUCCESS;
+    return job->program_input.empty()
+               ? QDMI_ERROR_BADSTATE
+               : copy_scalar(QDMI_PROGRAM_FORMAT_CUSTOM1, size, value, size_ret);
+  case QDMI_DEVICE_JOB_PROPERTY_PROGRAMSNUM:
+    return job->program_input.empty()
+               ? QDMI_ERROR_BADSTATE
+               : copy_scalar(size_t{1}, size, value, size_ret);
   case QDMI_DEVICE_JOB_PROPERTY_SHOTSNUM:
     if (!job->effective_shots) {
       return (value == nullptr && size_ret == nullptr)
@@ -861,10 +909,12 @@ int PCVL_QDMI_device_job_submit(PCVL_QDMI_Device_Job job) try {
   if (job == nullptr) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-  if (job->status != QDMI_JOB_STATUS_CREATED || job->program.empty()) {
+  if (job->status != QDMI_JOB_STATUS_CREATED ||
+      job->normalized_program.empty()) {
     return QDMI_ERROR_BADSTATE;
   }
-  const auto response = request(job->session, "POST", "/api/job", job->program);
+  const auto response = request(job->session, "POST", "/api/job",
+                                job->normalized_program);
   if (response.error != pcvl::TransportError::None ||
       (response.status_code != 200 && response.status_code != 201 &&
        response.status_code != 202)) {
@@ -946,6 +996,7 @@ int PCVL_QDMI_device_job_cancel(PCVL_QDMI_Device_Job job) try {
 PCVL_CATCH_ERRORS
 
 int PCVL_QDMI_device_job_get_results(PCVL_QDMI_Device_Job job,
+                                     size_t program_index,
                                      QDMI_Job_Result result, size_t size,
                                      void *data, size_t *size_ret) try {
   if (job == nullptr ||
@@ -953,13 +1004,17 @@ int PCVL_QDMI_device_job_get_results(PCVL_QDMI_Device_Job job,
                   QDMI_JOB_RESULT_CUSTOM5)) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
+  if (job->program_input.empty() || program_index != 0) {
+    return QDMI_ERROR_OUTOFRANGE;
+  }
   const bool converted = standard_result(result);
   if (!converted && result != QDMI_JOB_RESULT_CUSTOM1 &&
       result != QDMI_JOB_RESULT_CUSTOM2) {
     return QDMI_ERROR_NOTSUPPORTED;
   }
   if (data == nullptr && size_ret == nullptr) {
-    return QDMI_SUCCESS;
+    return job->status == QDMI_JOB_STATUS_DONE ? QDMI_SUCCESS
+                                              : QDMI_ERROR_BADSTATE;
   }
   QDMI_Job_Status status{};
   const auto rc = check_job(job, &status);
@@ -967,7 +1022,7 @@ int PCVL_QDMI_device_job_get_results(PCVL_QDMI_Device_Job job,
     return rc;
   }
   if (status != QDMI_JOB_STATUS_DONE) {
-    return QDMI_ERROR_INVALIDARGUMENT;
+    return QDMI_ERROR_BADSTATE;
   }
   if (converted && !job->profile) {
     const auto profile_rc = ensure_profile(job->session);

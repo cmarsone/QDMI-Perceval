@@ -34,6 +34,7 @@ get_target_property(qdmi_library_VERSION qdmi::qdmi VERSION)
 target_compile_definitions(
   cxx_device
   PRIVATE QDMI_VERSION="${qdmi_library_VERSION}"
-          DEVICE_VERSION="${PROJECT_VERSION}" CXX_QDMI_device_EXPORTS)
+          CXX_QDMI_DEVICE_VERSION="${PROJECT_VERSION}"
+          CXX_QDMI_DEVICE_ID="example.cxx-simulator" CXX_QDMI_device_EXPORTS)
 set_target_properties(cxx_device PROPERTIES CXX_VISIBILITY_PRESET hidden
                                             CXX_VISIBILITY_INLINES_HIDDEN 1)

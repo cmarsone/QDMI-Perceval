@@ -76,6 +76,7 @@ if(BUILD_QDMI_PERCEVAL_TESTS)
     ${QDMI_TEST_TARGET_NAME}
     PRIVATE GTest::gtest_main ${QDMI_TARGET_NAME}-test-implementation
             nlohmann_json::nlohmann_json ZLIB::ZLIB qdmi::qdmi_project_warnings)
+  qdmi_add_device_conformance_tests(${QDMI_TEST_TARGET_NAME} ${QDMI_PREFIX})
   add_dependencies(${QDMI_TEST_TARGET_NAME} qdmi_test_pcvl_device_defs)
 
   gtest_discover_tests(

@@ -9,7 +9,7 @@ describes how the example driver forwards these capabilities through the unprefi
 
 | Area | Supported behavior |
 | :--- | :--- |
-| Program format | `QDMI_PROGRAM_FORMAT_CUSTOM1`: a complete Perceval JSON request object |
+| Program format | One `QDMI_PROGRAM_FORMAT_CUSTOM1` program per job: a complete Perceval JSON request object |
 | Sessions | Explicit service URL, token, and platform name |
 | Jobs | Create, configure, submit, inspect, wait, cancel, and retrieve results |
 | Results | `QDMI_JOB_RESULT_CUSTOM1`: raw JSON response; `CUSTOM2`: serialized `results` string |
@@ -178,9 +178,11 @@ selector even when no compatible profile or result data has yet been resolved.
 
 ## Program format and local validation
 
-The default and only supported program format is `QDMI_PROGRAM_FORMAT_CUSTOM1`. `PROGRAM` is the
-whole JSON request body, not only its nested `payload` object. It is accepted with or without one
-trailing NUL; embedded NUL bytes or malformed JSON are invalid.
+Call `PCVL_QDMI_device_job_set_programs` with the format `QDMI_PROGRAM_FORMAT_CUSTOM1` and a
+count of one. The byte count includes exactly one trailing NUL. The program contains the complete
+JSON request body, including the fields outside `payload`. An embedded NUL, missing terminator, or
+malformed JSON returns `QDMI_ERROR_INVALIDARGUMENT`. A valid probe or request for multiple
+programs returns `QDMI_ERROR_NOTSUPPORTED`.
 
 The request must be a JSON object containing:
 
@@ -207,8 +209,8 @@ overflowing integers are invalid. The device preserves `max_samples` as supplied
 `QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM` takes a positive `size_t`, with a buffer size of
 `sizeof(size_t)`. It overrides `payload.max_shots`. The result is independent of setter order:
 
-- Set `PROGRAM`, then `SHOTSNUM`: the override replaces the program's `max_shots`.
-- Set `SHOTSNUM`, then `PROGRAM`: the stored override is applied to the new program.
+- Set the program, then `SHOTSNUM`: the override replaces the submitted `max_shots`.
+- Set `SHOTSNUM`, then the program: the stored override is applied to the new program.
 
 The override never changes `max_samples`. If no override exists, the program's `max_shots` is used
 when present. If neither exists, the service chooses its default and the effective shot count is
@@ -222,14 +224,15 @@ are local, do not mutate a job, and do not require a network request.
 | Property | Returned value |
 | :--- | :--- |
 | `QDMI_DEVICE_JOB_PROPERTY_ID` | Remote identifier after successful submission |
-| `QDMI_DEVICE_JOB_PROPERTY_PROGRAMFORMAT` | `QDMI_PROGRAM_FORMAT_CUSTOM1` |
-| `QDMI_DEVICE_JOB_PROPERTY_PROGRAM` | Effective normalized JSON, including platform selection and shot override |
+| `QDMI_DEVICE_JOB_PROPERTY_PROGRAMFORMAT` | `QDMI_PROGRAM_FORMAT_CUSTOM1` after a program is set |
+| `QDMI_DEVICE_JOB_PROPERTY_PROGRAMSNUM` | `size_t` value of one after a program is set |
 | `QDMI_DEVICE_JOB_PROPERTY_SHOTSNUM` | Effective `size_t` shot count, or `QDMI_ERROR_NOTSUPPORTED` if only the server default is known |
 
-The `PROGRAM` property returns exact normalized JSON bytes without a trailing NUL;
-`size_ret` is the JSON byte count. This differs from text properties such as `ID`, metadata, and
-raw results, whose byte counts include a terminating NUL. JSON formatting and object-key order may
-differ from the original input.
+`PCVL_QDMI_device_job_get_program` reads the original program at index `0`, including its
+final NUL. The device keeps the normalized JSON used for submission separately, so readback
+preserves the input even after a shot override. Nonzero indices return `QDMI_ERROR_OUTOFRANGE`
+once a program exists. The Perceval Device reports the status of the whole job through
+`job_check`. Per-program status and reattaching to a job by ID are unsupported.
 
 ## Submission and status
 
@@ -291,9 +294,9 @@ processed by the remote service.
 
 ## Results and buffers
 
-`PCVL_QDMI_device_job_get_results` checks remote status when necessary; a separate call to
-`job_check` is not required. A job that is unfinished, failed, or canceled has no retrievable
-successful result and returns `QDMI_ERROR_INVALIDARGUMENT`.
+Pass program index `0` to `PCVL_QDMI_device_job_get_results`. An out-of-range program index
+returns `QDMI_ERROR_OUTOFRANGE`. For a supported selector, an actual result query checks remote
+status when necessary. A job that is unfinished, failed, or canceled returns `QDMI_ERROR_BADSTATE`.
 
 For a completed job, the device requests `GET /api/job/result/{job_id}`:
 
@@ -314,10 +317,10 @@ To retrieve a string, first pass a null output pointer and obtain its required b
 `size_ret`. Allocate that many bytes and call again. The count includes the final NUL, and a
 too-small output buffer returns `QDMI_ERROR_INVALIDARGUMENT`.
 
-Passing both a null output pointer and a null `size_ret` is a local support probe. It does not fetch
-remote data or require the job to have finished. A size query with a non-null `size_ret` is a data
-request: it checks the job state and may contact the service. The same support-probe distinction
-applies to device and job property queries.
+Passing both a null output pointer and a null `size_ret` checks the result selector and cached job
+state locally. For a supported selector, this probe requires a locally observed `DONE` state.
+A size query with a non-null `size_ret` can fetch remote status and data. For properties, the
+two null pointers likewise distinguish a local probe from a size query.
 
 ### Standard result conversion
 

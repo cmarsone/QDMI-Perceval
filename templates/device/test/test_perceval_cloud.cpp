@@ -382,13 +382,13 @@ T device_scalar(QDMI_Device device, QDMI_Device_Property property) {
 template <class T>
 std::vector<T> result_values(QDMI_Job job, QDMI_Job_Result result) {
   return read_values<T>([&](size_t size, void *data, size_t *actual) {
-    return QDMI_job_get_results(job, result, size, data, actual);
+    return QDMI_job_get_results(job, 0, result, size, data, actual);
   });
 }
 
 std::string result_string(QDMI_Job job, QDMI_Job_Result result) {
   return read_string([&](size_t size, void *data, size_t *actual) {
-    return QDMI_job_get_results(job, result, size, data, actual);
+    return QDMI_job_get_results(job, 0, result, size, data, actual);
   });
 }
 
@@ -439,7 +439,7 @@ long double probability_tolerance(const std::vector<double> &probabilities) {
 
 void unsupported_result(QDMI_Job job, QDMI_Job_Result result) {
   size_t bytes = 0;
-  require(QDMI_job_get_results(job, result, 0, nullptr, &bytes) ==
+  require(QDMI_job_get_results(job, 0, result, 0, nullptr, &bytes) ==
               QDMI_ERROR_NOTSUPPORTED,
           "Cloud result unexpectedly invented an unsupported representation");
 }
@@ -554,13 +554,10 @@ void run_cloud(const Configuration &config) {
     checked(QDMI_device_create_job(device, &job.handle),
             "Cloud-test job allocation failed");
     require(job.handle != nullptr, "Cloud-test job handle is null");
-    const QDMI_Program_Format format = QDMI_PROGRAM_FORMAT_CUSTOM1;
-    checked(QDMI_job_set_parameter(job.handle, QDMI_JOB_PARAMETER_PROGRAMFORMAT,
-                                   sizeof(format), &format),
-            "Cloud-test program format configuration failed");
-    checked(QDMI_job_set_parameter(job.handle, QDMI_JOB_PARAMETER_PROGRAM,
-                                   config.program.size(),
-                                   config.program.data()),
+    const size_t program_size = config.program.size() + 1;
+    const void *program = config.program.c_str();
+    checked(QDMI_job_set_programs(job.handle, QDMI_PROGRAM_FORMAT_CUSTOM1, 1,
+                                  &program_size, &program),
             "Cloud-test program configuration failed");
     checked(QDMI_job_submit(job.handle),
             "Cloud-test submission failed; no automatic retry was made");

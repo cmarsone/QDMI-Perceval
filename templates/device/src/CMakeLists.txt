@@ -28,13 +28,9 @@ file(GLOB_RECURSE PUBLIC_HEADER_FILES "${CMAKE_CURRENT_BINARY_DIR}/include/*.h")
 add_library(${QDMI_TARGET_NAME} SHARED)
 add_library(qdmi-perceval::qdmi-perceval ALIAS ${QDMI_TARGET_NAME})
 target_compile_features(${QDMI_TARGET_NAME} PRIVATE cxx_std_20)
-get_target_property(qdmi_library_VERSION qdmi::qdmi VERSION)
-if(NOT qdmi_library_VERSION)
-  set(qdmi_library_VERSION "1.3.0")
-endif()
 target_compile_definitions(
   ${QDMI_TARGET_NAME}
-  PRIVATE QDMI_VERSION="${qdmi_library_VERSION}"
+  PRIVATE QDMI_VERSION="${PCVL_QDMI_API_VERSION}"
           ${QDMI_PREFIX}_QDMI_DEVICE_VERSION="${PROJECT_VERSION}"
           ${QDMI_PREFIX}_QDMI_device_EXPORTS)
 set_target_properties(${QDMI_TARGET_NAME} PROPERTIES CXX_VISIBILITY_PRESET hidden
@@ -68,6 +64,38 @@ option(ENABLE_COVERAGE "Enable coverage reporting" OFF)
 if(ENABLE_COVERAGE)
   target_link_libraries(${QDMI_TARGET_NAME} PRIVATE qdmi::qdmi_coverage_flags)
 endif()
+
+# Generate the catalogue beside the device for every build configuration. The
+# relative library filename keeps the build tree and installation relocatable.
+set(PCVL_QDMI_DEVICE_ID "perceval.default")
+set(PCVL_QDMI_MANIFEST_NAME "qdmi-perceval.qdmi.json")
+set(PCVL_QDMI_MANIFEST
+    "$<TARGET_FILE_DIR:${QDMI_TARGET_NAME}>/${PCVL_QDMI_MANIFEST_NAME}")
+configure_qdmi_device_target(TARGET ${QDMI_TARGET_NAME} ID
+                             "${PCVL_QDMI_DEVICE_ID}" PREFIX ${QDMI_PREFIX})
+configure_file(
+  "${PROJECT_SOURCE_DIR}/cmake/${PCVL_QDMI_MANIFEST_NAME}.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/${PCVL_QDMI_MANIFEST_NAME}.in" @ONLY)
+file(
+  GENERATE
+  OUTPUT "${PCVL_QDMI_MANIFEST}"
+  INPUT "${CMAKE_CURRENT_BINARY_DIR}/${PCVL_QDMI_MANIFEST_NAME}.in")
+set_target_properties(
+  ${QDMI_TARGET_NAME} PROPERTIES QDMI_MANIFEST_NAME
+                                 "${PCVL_QDMI_MANIFEST_NAME}")
+set_property(
+  TARGET ${QDMI_TARGET_NAME}
+  APPEND
+  PROPERTY EXPORT_PROPERTIES QDMI_MANIFEST_NAME)
+if(WIN32)
+  set(PCVL_QDMI_MANIFEST_INSTALL_DIR "${CMAKE_INSTALL_BINDIR}")
+else()
+  set(PCVL_QDMI_MANIFEST_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}")
+endif()
+install(
+  FILES "${PCVL_QDMI_MANIFEST}"
+  DESTINATION "${PCVL_QDMI_MANIFEST_INSTALL_DIR}"
+  COMPONENT ${QDMI_TARGET_NAME}_Runtime)
 
 set(${QDMI_PREFIX}_QDMI_CONFIG_INSTALL_DIR
     "${CMAKE_INSTALL_DATADIR}/cmake/${QDMI_TARGET_NAME}"
@@ -112,7 +140,7 @@ install(
   COMPONENT ${QDMI_TARGET_NAME}_Development)
 
 # The prefixed QDMI headers retain the upstream Apache/LLVM license. This
-# project's LICENSE is identical to the pinned QDMI baseline's LICENSE.md.
+# project's LICENSE is identical to the pinned QDMI baseline's LICENSE.
 set(PCVL_QDMI_LICENSE_FILE "${PROJECT_SOURCE_DIR}/LICENSE" CACHE FILEPATH
     "License file for the explicitly selected QDMI source")
 install(

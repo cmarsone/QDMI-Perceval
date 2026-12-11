@@ -43,7 +43,7 @@ overrides. Initial configuration can download dependencies; the consumers below 
 An application's CMake project can use:
 
 ```cmake
-find_package(qdmi-perceval 0.1 CONFIG REQUIRED)
+find_package(qdmi-perceval 0.2 CONFIG REQUIRED)
 add_executable(my_application main.c)
 target_link_libraries(my_application PRIVATE qdmi-perceval::qdmi-perceval)
 ```
@@ -137,6 +137,39 @@ It checks metadata, CLI behavior, and the real native C ABI through `ctypes`, in
 profile and job-parameter flow. Tests must not import an editable installation or use checkout
 paths through `PYTHONPATH`. Installing a wheel alone does not establish that its native dependency
 load paths are usable; the native consumers and `ctypes` tests provide that check.
+
+## Device discovery with MQT Core {#perceval-mqt-discovery}
+
+The Runtime component installs `qdmi-perceval.qdmi.json` beside the shared library.
+The catalogue declares the `perceval.default` device ID and the `PCVL` symbol prefix with a
+relative library path. The Python wheel advertises the catalogue under the
+`mqt.core.qdmi.manifests` entry point group, so MQT Core can discover it through installed
+distribution metadata. Use `qdmi-perceval --catalog_path` to print the path. CMake consumers
+can read `QDMI_MANIFEST_NAME` from the installed target.
+
+The catalogue leaves the endpoint, platform, credentials and profile to the application.
+When using MQT Core's built-in driver, open `perceval.default` with `base_url`, `token`,
+`custom1` for the Perceval platform name, and optionally `custom2` for the dual rail profile
+JSON. These custom fields use the Device parameter slots.
+
+To run the installed-wheel integration check, prepare a wheelhouse with a compatible
+MQT Core wheel and its dependencies. The example uses MQT Core 4.2.1 with Python 3.11.5 or newer
+on a platform for which its wheel is available. The following commands run from the source
+archive's extracted directory, with the Perceval wheel already built:
+
+```sh
+python3 -m venv /tmp/pcvl-mqt-env
+/tmp/pcvl-mqt-env/bin/python -m pip install --no-index \
+  --find-links /absolute/path/to/wheelhouse \
+  /absolute/path/to/qdmi_perceval-wheel.whl 'mqt-core==4.2.1'
+/tmp/pcvl-mqt-env/bin/python -I test/validate_mqt.py
+```
+
+Replace the example paths with the actual wheel and wheelhouse. The check uses MQT Core to
+discover the installed manifest, open the Device, submit one `CUSTOM1` job to a simulated service
+bound to `127.0.0.1`, and read the logical result.
+Preparing the wheelhouse may require Internet access. The test itself uses only loopback
+HTTP with a test token.
 
 ## CI and documentation
 

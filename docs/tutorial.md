@@ -1,7 +1,7 @@
 # Tutorial: Implementing a QDMI Device
 
-> This retained upstream tutorial applies to the upstream QDMI repository cloned below.
-> For this fork, use the concrete [Perceval backend](templates.md); its generic generator is disabled.
+> This retained tutorial targets the QDMI 1.3 development revision checked out below.
+> For the current Perceval implementation, follow the [Perceval backend guide](templates.md).
 
 This guide walks you through implementing a minimal **QDMI device**. By the end of this tutorial, you'll have a functional implementation capable of handling simulated quantum workloads. We've designed this as an interactive walkthrough where you build and verify features incrementally.
 
@@ -44,6 +44,7 @@ First, we'll generate the project workspace using the QDMI template. This requir
 # Step 1: Clone the QDMI repository
 git clone https://github.com/Munich-Quantum-Software-Stack/QDMI.git
 cd QDMI
+git checkout 1bc79f040ca57b31c8526cc9425478f8ceb632fe
 
 # Step 2: Generate the project files
 cmake -DQDMI_GENERATE_TEMPLATE=ON \

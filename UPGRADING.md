@@ -6,10 +6,22 @@ complete list of changes, including minor and patch releases, please refer to th
 
 ## [Unreleased]
 
+### Perceval 0.2 and QDMI 1.4
+
+Rebuild applications and drivers linked to Perceval 0.1 against the 0.2 package. QDMI 1.4 changes
+the signature of `job_get_results` by adding the program index. To configure Perceval jobs,
+replace the `PROGRAM` and `PROGRAMFORMAT` setters with `job_set_programs` and pass one complete
+`CUSTOM1` JSON program. Include exactly one trailing NUL in its size. Use index `0` for
+`job_get_program` and `job_get_results`. Program readback preserves the input bytes. Use
+`SHOTSNUM` to query or set the effective sampling limit.
+
+The source build now requires CMake 3.28. Use a fresh build directory or refresh existing QDMI
+source overrides so they select the pinned 1.4.1-dev revision.
+
 ### Perceval distribution and dependency baseline
 
-Standalone builds now pin QDMI commit `1bc79f040ca57b31c8526cc9425478f8ceb632fe`, the matching
-1.3.0-dev API baseline. They no longer select `develop` or an implicitly discovered installed
+Standalone builds now pin QDMI commit `a980004460f8dc2cbadc4c745333ecf45ac99cc2`, the matching
+1.4.1-dev API baseline. They no longer select `develop` or an implicitly discovered installed
 release. Replace old `QDMI_REV` / `QDMI_REPO_OWNER` / `QDMI_VERSION` source overrides with an
 explicit `PCVL_QDMI_SOURCE_URL` plus `PCVL_QDMI_SOURCE_SHA256`, an audited
 `FETCHCONTENT_SOURCE_DIR_QDMI`, or a parent-provided `qdmi::qdmi` target. Overrides carry their
@@ -113,11 +125,11 @@ Command-specific experiment data remains the caller's responsibility.
 
 SHOTSNUM is a positive `size_t` and now overrides `payload.max_shots` regardless of setter order.
 It does not change `max_samples`. Both JSON limits, when present, must be positive integers that
-fit in `size_t`. PROGRAM queries return the effective normalized JSON bytes without a trailing
-NUL. SHOTSNUM queries return NOTSUPPORTED when neither the program nor a setter provides a limit.
+fit in `size_t`. SHOTSNUM queries return NOTSUPPORTED when neither the program nor a setter
+provides a limit.
 
 Result retrieval refreshes job status as needed. An unfinished or canceled job returns
-INVALIDARGUMENT; CUSTOM2 requires a nonempty string `results`. Cancellation succeeds only after
+BADSTATE; CUSTOM2 requires a nonempty string `results`. Cancellation succeeds only after
 the server confirms CANCELED; a pending cancellation can return TIMEOUT after ten seconds.
 STATUS queries refresh platform information instead of returning a process-global cached status.
 Other platform properties are cached within each session.

@@ -43,7 +43,7 @@ package exposes paths to the native library, headers, and CMake files.
 
 ## Build
 
-Requirements are a C++20 compiler, CMake 3.24 or newer, and libcurl 7.62 or newer with development headers.
+Requirements are a C++20 compiler, CMake 3.28 or newer, and libcurl 7.62 or newer with development headers.
 CMake also needs the QDMI headers, nlohmann/json 3.12.0, zlib, and GoogleTest when tests are enabled.
 Linux installations also need a system CA certificate bundle for HTTPS. The adapter uses a nonempty
 `SSL_CERT_FILE` override or a common system bundle; certificate and hostname verification stay
@@ -72,11 +72,11 @@ explicitly to select the required targets.
 
 See [Distribution and Installation](docs/distribution.md) for complete native install commands,
 Python wheels, the lockfile workflow, supported platforms, and independent consumer verification.
-Standalone builds pin QDMI commit `1bc79f040ca57b31c8526cc9425478f8ceb632fe` with an archive SHA256;
+Standalone builds pin QDMI commit `a980004460f8dc2cbadc4c745333ecf45ac99cc2` with an archive SHA256;
 [Dependencies](docs/dependencies.md) documents explicit source overrides.
 
 After installing both `qdmi-perceval_Runtime` and `qdmi-perceval_Development`, applications can use
-`find_package(qdmi-perceval 0.1 CONFIG REQUIRED)` and link `qdmi-perceval::qdmi-perceval`.
+`find_package(qdmi-perceval 0.2 CONFIG REQUIRED)` and link `qdmi-perceval::qdmi-perceval`.
 The historical `qdmi-perceval` target remains available. Public headers are self-contained.
 
 The `qdmi-perceval` wheel packages the Device library, headers, and CMake configuration for Python
@@ -101,9 +101,9 @@ The example initializes the device, allocates a session, sets `BASEURL`, `TOKEN`
 `CUSTOM1` (the platform name), then initializes that session. Initialization checks the configuration
 locally and does not authenticate with the service. Authentication is checked on remote requests.
 
-It then creates a job, selects program format `CUSTOM1`, sets the complete JSON request as `PROGRAM`,
-submits it, polls the status, and prints both result representations when available. It frees the
-job before freeing its session and finalizing the device.
+It then creates a job and calls `PCVL_QDMI_device_job_set_programs` with one complete JSON request
+in format `CUSTOM1`. It submits the job, polls its status, and reads both result representations
+at program index `0`. It frees the job before freeing its session and finalizing the device.
 
 A request envelope has this structure; replace the experiment value with your serialized experiment:
 
@@ -134,9 +134,8 @@ functions declared by that generated header. The complete sequence is shown in
 Outputs follow QDMI's two-call pattern: query the byte count with a null output pointer, allocate
 that many bytes, and call again with the allocated buffer. Text properties, metadata, raw results,
 shots, and result-key strings include a trailing NUL in their reported size. Numeric result arrays
-contain native `size_t` or `double` values, without a terminator. The `PROGRAM` property returns
-exact JSON bytes without a trailing NUL. Program input accepts a buffer with or without one
-trailing NUL.
+contain native `size_t` or `double` values, without a terminator. The program passed to
+`job_set_programs` and the original program read back with `job_get_program` include one final NUL.
 
 Sessions must outlive all jobs created from them. The caller must serialize calls that use the
 same handle. See the [device contract](docs/contract.md) for the detailed state and ownership rules.
@@ -194,11 +193,19 @@ the installed native artifacts:
 qdmi-perceval --lib_path
 qdmi-perceval --include_dir
 qdmi-perceval --cmake_dir
+qdmi-perceval --catalog_path
 ```
 
 These commands do not submit jobs or provide Perceval circuit construction or deserialization.
+The installed wheel registers the `perceval.default` catalogue with MQT Core. The
+[distribution guide](docs/distribution.md#perceval-mqt-discovery) walks through discovery and
+one simulated `CUSTOM1` job using MQT Core's driver.
 
 ## Documentation
+
+The [French implementation and testing tutorial](docs/tutorial.fr.md) explains the complete
+integration and gives reproducible commands for offline tests, driver integration, installed
+consumers, Python wheels, and the optional cloud test.
 
 From the repository root, enable the device documentation and build its Doxygen target:
 

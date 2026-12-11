@@ -1,6 +1,6 @@
 # Dependencies
 
-The native device requires a C++20 compiler and CMake 3.24 or newer. The tables below describe the
+The native device requires a C++20 compiler and CMake 3.28 or newer. The tables below describe the
 dependencies configured by the project. Dependency acquisition during CMake configuration may need
 network access; running the isolated C++ device tests does not.
 
@@ -24,9 +24,9 @@ it does not require the Perceval Python SDK.
 
 When built from the repository root, the device explicitly reuses this repository's QDMI target.
 A standalone build downloads the immutable upstream commit
-`1bc79f040ca57b31c8526cc9425478f8ceb632fe` (the compatible 1.3.0-dev API baseline), rather than
+`a980004460f8dc2cbadc4c745333ecf45ac99cc2` (the compatible 1.4.1-dev API baseline), rather than
 following `develop` or silently selecting an installed QDMI release. The archive SHA256 is
-`e31f9f6402843ea35c004bccbc4f0a4fa8af3e6c32d4a03dc3285556a23819f2`.
+`dd3c2960008021b8be9bac36773ec359b0218494704988a5119c4e2c5ab8857a`.
 
 To substitute an archive, set **both** `PCVL_QDMI_SOURCE_URL` and `PCVL_QDMI_SOURCE_SHA256`.
 For an audited local checkout or offline cache, set `FETCHCONTENT_SOURCE_DIR_QDMI` explicitly.

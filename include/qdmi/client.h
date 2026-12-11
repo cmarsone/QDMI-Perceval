@@ -1,12 +1,12 @@
 /*
- * Copyright (c) 2024 - 2025 Munich Quantum Software Stack Project
+ * Copyright (c) 2024 - 2026 QDMI Maintainers
  * All rights reserved.
  *
  * Licensed under the Apache License v2.0 with LLVM Exceptions (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- * https://github.com/Munich-Quantum-Software-Stack/QDMI/blob/develop/LICENSE.md
+ * https://llvm.org/LICENSE.txt
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
@@ -24,6 +24,7 @@
 #pragma once
 
 #include "qdmi/constants.h" // IWYU pragma: export
+#include "qdmi/export.h"    // IWYU pragma: export
 #include "qdmi/types.h"     // IWYU pragma: export
 
 #ifdef __cplusplus
@@ -44,6 +45,17 @@ extern "C" {
  *  It includes functions to establish sessions between a QDMI driver and a
  *  client, as well as to interact with the devices managed by the driver.
  *
+ *  A driver can allocate many independent sessions. Applications may load
+ *  multiple drivers, but must use each handle only with its originating driver.
+ *  A dynamic loader must first resolve and call
+ *  @ref QDMI_driver_get_client_abi_version. A returned ABI is compatible if and
+ *  only if its major and minor fields equal those of @ref
+ *  QDMI_CLIENT_ABI_VERSION. The loader must ignore the patch field for
+ *  compatibility. It must then resolve the complete Client Interface declared
+ *  in this header before it calls @ref QDMI_session_alloc. The driver library
+ *  must remain loaded until every session and every handle obtained from those
+ *  sessions is freed.
+ *
  *  The client interface is split into three parts:
  *  - The @ref client_session_interface "client session interface" for managing
  * sessions between a QDMI driver and a client.
@@ -56,10 +68,31 @@ extern "C" {
  */
 
 /**
+ * @brief QDMI release version used for Client Interface ABI compatibility.
+ * @details Drivers and applications must agree on major and minor versions;
+ * patch differences do not affect compatibility.
+ */
+#define QDMI_CLIENT_ABI_VERSION QDMI_MAKE_VERSION(1, 4, 1)
+
+/**
+ * @brief Return the Client Interface ABI implemented by the driver.
+ * @details This function has no side effects, is safe to call concurrently,
+ * and does not initialize global driver state. A returned ABI is compatible
+ * with @ref QDMI_CLIENT_ABI_VERSION if and only if both versions have the same
+ * major and minor fields. A loader must ignore the patch field when it decides
+ * compatibility. A different major or minor field is incompatible. Device
+ * library versions remain independent of this version.
+ * @return The packed Client Interface ABI version.
+ */
+QDMI_DRIVER_EXPORT uint32_t QDMI_driver_get_client_abi_version(void);
+
+/**
  * @brief A handle for a device implementing the
  * @ref device_interface "QDMI Device Interface".
  * @details An opaque pointer to a type defined by the driver that encapsulates
- * an implementation of the  @ref device_interface "QDMI Device Interface".
+ * an implementation of the @ref device_interface "QDMI Device Interface".
+ * The handle belongs to the session that returned it and becomes invalid when
+ * that session is freed.
  */
 typedef struct QDMI_Device_impl_d *QDMI_Device;
 
@@ -67,6 +100,9 @@ typedef struct QDMI_Device_impl_d *QDMI_Device;
  *  @brief Provides functions to manage sessions between the client and driver.
  *  @details A session is a connection between a client and a QDMI driver that
  *  allows the client to interact with the driver and the devices it manages.
+ *  An initialized session exposes an immutable snapshot of the devices that
+ *  the authenticated client can access. A later session can expose a different
+ *  snapshot.
  *
  *  The typical workflow for a client session is as follows:
  *  - Allocate a session with @ref QDMI_session_alloc.
@@ -95,16 +131,18 @@ typedef struct QDMI_Session_impl_d *QDMI_Session;
  * @ref client_session_interface "client session interface" to refer to the
  * session.
  * @param[out] session A handle to the session that is allocated. Must not be
- * @c NULL. The session must be freed by calling @ref QDMI_session_free
- * when it is no longer used.
+ * @c NULL. The driver sets @p session to @c NULL before any operation that can
+ * fail. On failure, no session is allocated and the client can retry. The
+ * session must be freed by calling @ref QDMI_session_free when it is no longer
+ * used.
  * @return @ref QDMI_SUCCESS if the session was allocated successfully.
  * @return @ref QDMI_ERROR_INVALIDARGUMENT if @p session is @c NULL.
  * @return @ref QDMI_ERROR_OUTOFMEM if memory space ran out.
  * @return @ref QDMI_ERROR_FATAL if an unexpected error occurred.
  * @see QDMI_session_set_parameter
- * @see QDMI_session_init
+ *      QDMI_session_init
  */
-int QDMI_session_alloc(QDMI_Session *session);
+QDMI_DRIVER_EXPORT int QDMI_session_alloc(QDMI_Session *session);
 
 /**
  * @brief Enum of the session parameters that can be set via @ref
@@ -222,13 +260,13 @@ typedef enum QDMI_SESSION_PARAMETER_T QDMI_Session_Parameter;
  * @return @ref QDMI_ERROR_FATAL if an unexpected error occurred.
  * @see QDMI_session_init
  *
- * @note By calling this function with @p value set to @c NULL, the function can
- * be used to check if the driver supports the specified parameter without
- * setting a value.
+ * @note @parblock By calling this function with @p value set to @c NULL, the
+ * function can be used to check if the driver supports the specified parameter
+ * without setting a value.
  *
- * @note For example, to check whether the driver supports setting a token for
+ * For example, to check whether the driver supports setting a token for
  * authentication, the following code pattern can be used:
- * ```
+ * @code{.cpp}
  * // Check if the driver supports setting a token.
  * auto ret = QDMI_session_set_parameter(
  *   session, QDMI_SESSION_PARAMETER_TOKEN, 0, nullptr);
@@ -240,11 +278,13 @@ typedef enum QDMI_SESSION_PARAMETER_T QDMI_Session_Parameter;
  * std::string token = "token";
  * ret = QDMI_session_set_parameter(
  *   session, QDMI_SESSION_PARAMETER_TOKEN, token.size() + 1, token.c_str());
- * ```
+ * @endcode
+ * @endparblock
  */
-int QDMI_session_set_parameter(QDMI_Session session,
-                               QDMI_Session_Parameter param, size_t size,
-                               const void *value);
+QDMI_DRIVER_EXPORT int QDMI_session_set_parameter(QDMI_Session session,
+                                                  QDMI_Session_Parameter param,
+                                                  size_t size,
+                                                  const void *value);
 
 /**
  * @brief Initialize a session.
@@ -264,9 +304,9 @@ int QDMI_session_set_parameter(QDMI_Session session,
  * initialization, for example, because the session is already initialized.
  * @return @ref QDMI_ERROR_FATAL if an unexpected error occurred.
  * @see QDMI_session_set_parameter
- * @see QDMI_session_query_session_property
+ *      QDMI_session_query_session_property
  */
-int QDMI_session_init(QDMI_Session session);
+QDMI_DRIVER_EXPORT int QDMI_session_init(QDMI_Session session);
 
 /**
  * @brief Enum of the session properties that can be queried via @ref
@@ -335,16 +375,16 @@ typedef enum QDMI_SESSION_PROPERTY_T QDMI_Session_Property;
  * initialized.
  * @return @ref QDMI_ERROR_FATAL if an unexpected error occurred.
  *
- * @note By calling this function with @p value set to @c NULL, the function
- * can be used to check if the driver supports the specified property without
- * retrieving the property and without the need to provide a buffer for it.
- * Additionally, the size of the buffer needed to retrieve the property will be
- * returned in @p size_ret if @p size_ret is not @c NULL.
+ * @note @parblock By calling this function with @p value set to @c NULL, the
+ * function can be used to check if the driver supports the specified property
+ * without retrieving the property and without the need to provide a buffer for
+ * it. Additionally, the size of the buffer needed to retrieve the property will
+ * be returned in @p size_ret if @p size_ret is not @c NULL.
  *
- * @note
+ *
  * For example, to query the devices available in a session, the following code
  * pattern can be used:
- * ```c
+ * @code{.c}
  * // Query the size of the property.
  * size_t size;
  * auto ret = QDMI_session_query_session_property(
@@ -356,23 +396,26 @@ typedef enum QDMI_SESSION_PROPERTY_T QDMI_Session_Property;
  * // Query the property.
  * ret = QDMI_session_query_session_property(
  *   session, prop, size, static_cast<void*>(devices.data()), nullptr);
- * ```
+ * @endcode
  *
+ * @endparblock
  * @attention May only be called after the session has been successfully
  * initialized with @ref QDMI_session_init.
  */
-int QDMI_session_query_session_property(QDMI_Session session,
-                                        QDMI_Session_Property prop, size_t size,
-                                        void *value, size_t *size_ret);
+QDMI_DRIVER_EXPORT int
+QDMI_session_query_session_property(QDMI_Session session,
+                                    QDMI_Session_Property prop, size_t size,
+                                    void *value, size_t *size_ret);
 
 /**
  * @brief Free a session.
- * @details This function frees the memory allocated for the session.
- * Accessing a (dangling) handle to a device that was attached to the session
- * after the session was freed is undefined behavior.
+ * @details This function frees the memory allocated for the session. The client
+ * must free all jobs created or retrieved through the session before this call.
+ * This call invalidates every device, site, and operation handle obtained from
+ * the session. Accessing any invalidated handle is undefined behavior.
  * @param[in] session The session to free.
  */
-void QDMI_session_free(QDMI_Session session);
+QDMI_DRIVER_EXPORT void QDMI_session_free(QDMI_Session session);
 
 /** @} */ // end of client_session_interface
 
@@ -390,7 +433,8 @@ void QDMI_session_free(QDMI_Session session);
  * @brief Query a device property.
  * @param[in] device The device to query. Must not be @c NULL.
  * @param[in] prop The property to query. Must be one of the values specified
- * for @ref QDMI_Device_Property.
+ * for @ref QDMI_Device_Property or a reserved numeric value of a removed
+ * property.
  * @param[in] size The size of the memory pointed to by @p value in bytes. Must
  * be greater or equal to the size of the return type specified for @p prop,
  * except when @p value is @c NULL, in which case it is ignored.
@@ -401,7 +445,8 @@ void QDMI_session_free(QDMI_Session session);
  * @return @ref QDMI_SUCCESS if the device supports the specified property and,
  * when @p value is not @c NULL, the property was successfully retrieved.
  * @return @ref QDMI_ERROR_NOTSUPPORTED if the device does not support the
- * property.
+ * property. This includes reserved numeric values of properties removed from
+ * QDMI. Such values are unsupported, not invalid arguments.
  * @return @ref QDMI_ERROR_INVALIDARGUMENT if
  *  - @p device is @c NULL,
  *  - @p prop is invalid, or
@@ -409,15 +454,15 @@ void QDMI_session_free(QDMI_Session session);
  *    being queried.
  * @return @ref QDMI_ERROR_FATAL if an unexpected error occurred.
  *
- * @note By calling this function with @p value set to @c NULL, the function can
- * be used to check if the device supports the specified property without
- * retrieving the property and without the need to provide a buffer for it.
- * Additionally, the size of the buffer needed to retrieve the property is
+ * @note @parblock By calling this function with @p value set to @c NULL, the
+ * function can be used to check if the device supports the specified property
+ * without retrieving the property and without the need to provide a buffer for
+ * it. Additionally, the size of the buffer needed to retrieve the property is
  * returned in @p size_ret if @p size_ret is not @c NULL.
  *
- * @note For example, to query the name of a device, the following code pattern
+ * For example, to query the name of a device, the following code pattern
  * can be used:
- * ```
+ * @code{.cpp}
  * // Query the size of the property.
  * size_t size;
  * QDMI_device_query_device_property(
@@ -429,11 +474,12 @@ void QDMI_session_free(QDMI_Session session);
  * // Query the property.
  * QDMI_device_query_device_property(
  *   device, QDMI_DEVICE_PROPERTY_NAME, size, name.data(), nullptr);
- * ```
+ * @endcode
+ * @endparblock
  */
-int QDMI_device_query_device_property(QDMI_Device device,
-                                      QDMI_Device_Property prop, size_t size,
-                                      void *value, size_t *size_ret);
+QDMI_DRIVER_EXPORT int
+QDMI_device_query_device_property(QDMI_Device device, QDMI_Device_Property prop,
+                                  size_t size, void *value, size_t *size_ret);
 
 /**
  * @brief Query a site property.
@@ -459,15 +505,15 @@ int QDMI_device_query_device_property(QDMI_Device device,
  *    being queried.
  * @return @ref QDMI_ERROR_FATAL if an unexpected error occurred.
  *
- * @note By calling this function with @p value set to @c NULL, the function can
- * be used to check if the device supports the specified property without
- * retrieving the property and without the need to provide a buffer for it.
- * Additionally, the size of the buffer needed to retrieve the property is
+ * @note @parblock By calling this function with @p value set to @c NULL, the
+ * function can be used to check if the device supports the specified property
+ * without retrieving the property and without the need to provide a buffer for
+ * it. Additionally, the size of the buffer needed to retrieve the property is
  * returned in @p size_ret if @p size_ret is not @c NULL.
  *
- * @note For example, to query the T1 time of a site, the following code pattern
+ * For example, to query the T1 time of a site, the following code pattern
  * can be used:
- * ```
+ * @code{.cpp}
  * // Check if the device supports the property.
  * auto ret = QDMI_device_query_site_property(
  *   device, site, QDMI_SITE_PROPERTY_T1, 0, nullptr, nullptr);
@@ -480,14 +526,17 @@ int QDMI_device_query_device_property(QDMI_Device device,
  * uint64_t t1;
  * QDMI_device_query_site_property(
  *   device, site, QDMI_SITE_PROPERTY_T1, sizeof(uint64_t), &t1, nullptr);
- * ```
+ * @endcode
  *
+ * @endparblock
  * @remark @ref QDMI_Site handles may be queried via @ref
  * QDMI_device_query_device_property with @ref QDMI_DEVICE_PROPERTY_SITES.
  */
-int QDMI_device_query_site_property(QDMI_Device device, QDMI_Site site,
-                                    QDMI_Site_Property prop, size_t size,
-                                    void *value, size_t *size_ret);
+QDMI_DRIVER_EXPORT int QDMI_device_query_site_property(QDMI_Device device,
+                                                       QDMI_Site site,
+                                                       QDMI_Site_Property prop,
+                                                       size_t size, void *value,
+                                                       size_t *size_ret);
 
 /**
  * @brief Query an operation property.
@@ -524,25 +573,25 @@ int QDMI_device_query_site_property(QDMI_Device device, QDMI_Site site,
  *    being queried.
  * @return @ref QDMI_ERROR_FATAL if an unexpected error occurred.
  *
- * @note By calling this function with @p sites set to @c NULL, the function can
- * be used to query properties of the device that are independent of the sites.
- * A device will return @ref QDMI_ERROR_NOTSUPPORTED if the queried property is
- * site-dependent and @p sites is @c NULL.
+ * @note @parblock By calling this function with @p sites set to @c NULL, the
+ * function can be used to query properties of the device that are independent
+ * of the sites. A device will return @ref QDMI_ERROR_NOTSUPPORTED if the
+ * queried property is site-dependent and @p sites is @c NULL.
  *
- * @note By calling this function with @p params set to @c NULL, the function
+ * By calling this function with @p params set to @c NULL, the function
  * can be used to query properties of the device that are independent of the
  * values of the parameters. A device will return @ref QDMI_ERROR_NOTSUPPORTED
  * if the queried property is parameter-dependent and @p params is @c NULL.
  *
- * @note By calling this function with @p value set to @c NULL, the function can
+ * By calling this function with @p value set to @c NULL, the function can
  * be used to check if the device supports the specified property without
  * retrieving the property and without the need to provide a buffer for it.
  * Additionally, the size of the buffer needed to retrieve the property is
  * returned in @p size_ret if @p size_ret is not @c NULL.
  *
- * @note For example, to query the site-independent fidelity of an operation
+ * For example, to query the site-independent fidelity of an operation
  * without parameters, the following code snippet can be used:
- * ```
+ * @code{.cpp}
  * // Check if the device supports the property.
  * auto ret = QDMI_device_query_operation_property(
  *   device, operation, 0, nullptr, 0, nullptr,
@@ -558,8 +607,9 @@ int QDMI_device_query_site_property(QDMI_Device device, QDMI_Site site,
  * QDMI_device_query_operation_property(
  *   device, operation, 0, nullptr, 0, nullptr,
  *   QDMI_OPERATION_PROPERTY_FIDELITY, sizeof(double), &fidelity, nullptr);
- * ```
+ * @endcode
  *
+ * @endparblock
  * @remark @ref QDMI_Operation and @ref QDMI_Site handles may be queried via
  * @ref QDMI_device_query_device_property with @ref
  * QDMI_DEVICE_PROPERTY_OPERATIONS and @ref QDMI_DEVICE_PROPERTY_SITES,
@@ -570,7 +620,7 @@ int QDMI_device_query_site_property(QDMI_Device device, QDMI_Site site,
  * QDMI_OPERATION_PROPERTY_QUBITSNUM and @ref
  * QDMI_OPERATION_PROPERTY_PARAMETERSNUM, respectively.
  */
-int QDMI_device_query_operation_property(
+QDMI_DRIVER_EXPORT int QDMI_device_query_operation_property(
     QDMI_Device device, QDMI_Operation operation, size_t num_sites,
     const QDMI_Site *sites, size_t num_params, const double *params,
     QDMI_Operation_Property prop, size_t size, void *value, size_t *size_ret);
@@ -585,12 +635,17 @@ int QDMI_device_query_operation_property(
  *
  *  The typical workflow for a client job is as follows:
  *  - Create a job with @ref QDMI_device_create_job.
- *  - Set parameters for the job with @ref QDMI_job_set_parameter.
+ *  - Set programs with @ref QDMI_job_set_programs and other parameters with
+ *  @ref QDMI_job_set_parameter.
  *  - Submit the job to the device with @ref QDMI_job_submit.
  *  - Check the status of the job with @ref QDMI_job_check.
  *  - Wait for the job to finish with @ref QDMI_job_wait.
- *  - Retrieve the results of the job with @ref QDMI_job_get_results.
+ *  - Retrieve each program's results with @ref QDMI_job_get_results.
  *  - Free the job with @ref QDMI_job_free when it is no longer used.
+ *
+ *  Alternatively, a client may retrieve a previously submitted job with @ref
+ *  QDMI_session_retrieve_job_by_id and continue managing it through the same
+ *  interface.
  *
  *  @{
  */
@@ -598,7 +653,9 @@ int QDMI_device_query_operation_property(
 /**
  * @brief A handle for a client-side job.
  * @details An opaque pointer to a type defined by the driver that encapsulates
- * all information about a job submitted to a device by a client.
+ * all information about a job submitted to a device by a client. The job
+ * belongs to the session that supplied its device handle. The client must free
+ * the job before it frees that session.
  * @remark Implementations of the underlying type will want to store the device
  * handle used to create the job in the job handle to be able to access the
  * device when needed.
@@ -620,9 +677,50 @@ typedef struct QDMI_Job_impl_d *QDMI_Job;
  * @return @ref QDMI_ERROR_PERMISSIONDENIED if the driver does not allow using
  * the @ref client_job_interface "client job interface" for the device in the
  * current session.
+ * @return @ref QDMI_ERROR_OUTOFMEM if the driver cannot allocate the job.
  * @return @ref QDMI_ERROR_FATAL if job creation failed due to a fatal error.
  */
-int QDMI_device_create_job(QDMI_Device device, QDMI_Job *job);
+QDMI_DRIVER_EXPORT int QDMI_device_create_job(QDMI_Device device,
+                                              QDMI_Job *job);
+
+/**
+ * @brief Retrieve an existing job by its ID.
+ * @details Creates a new local job handle for the existing remote job
+ * identified by @p job_id. Retrieving a job does not submit, clone, or
+ * otherwise modify the remote job. The returned handle can be used to query
+ * properties, check or wait for completion, cancel the job, and retrieve
+ * results.
+ *
+ * The job is accessed with the credentials and configuration of the current
+ * session. The job ID is an identifier, not an authentication
+ * credential. Parameters cannot be set on a retrieved job, and a retrieved
+ * job cannot be submitted again. The driver must reconstruct the program count
+ * and input-to-result mapping. If historical input metadata is unavailable,
+ * queries for the original format or program bytes may return @ref
+ * QDMI_ERROR_NOTSUPPORTED without preventing retrieval.
+ *
+ * @param[in] device The device from which to retrieve the job. Must not be @c
+ * NULL.
+ * @param[in] job_id The nonempty, null-terminated ID returned by
+ * @ref QDMI_JOB_PROPERTY_ID. Must not be @c NULL.
+ * @param[out] job A pointer to a handle that will store the retrieved job.
+ * Must not be @c NULL. The handle must be freed by calling @ref QDMI_job_free
+ * when it is no longer used.
+ * @return @ref QDMI_SUCCESS if the job was successfully retrieved.
+ * @return @ref QDMI_ERROR_INVALIDARGUMENT if @p device, @p job_id, or @p job
+ * is @c NULL, or if @p job_id is empty.
+ * @return @ref QDMI_ERROR_NOTSUPPORTED if the driver or device does not
+ * support retrieving existing jobs or cannot reconstruct the program count and
+ * result-index mapping.
+ * @return @ref QDMI_ERROR_NOTFOUND if no accessible job with @p job_id exists.
+ * @return @ref QDMI_ERROR_PERMISSIONDENIED if the current session is not
+ * permitted to access the job.
+ * @return @ref QDMI_ERROR_FATAL if retrieving the job failed due to a fatal
+ * error.
+ */
+QDMI_DRIVER_EXPORT int QDMI_session_retrieve_job_by_id(QDMI_Device device,
+                                                       const char *job_id,
+                                                       QDMI_Job *job);
 
 /**
  * @brief Enum of the job parameters that can be set.
@@ -630,29 +728,25 @@ int QDMI_device_create_job(QDMI_Device device, QDMI_Job *job);
  * require them to be set.
  */
 enum QDMI_JOB_PARAMETER_T {
+  /// Value 0 is reserved for the removed program format parameter.
+  /// Value 1 is reserved for the removed program parameter; do not reuse it.
   /**
-   * @brief @ref QDMI_Program_Format The format of the program to be executed.
-   * @details This parameter is required. If the device does not support the
-   * specified program format, it is up to the driver to decide whether to
-   * return @ref QDMI_ERROR_NOTSUPPORTED from @ref QDMI_job_set_parameter or to
-   * convert the program to a supported format.
-   */
-  QDMI_JOB_PARAMETER_PROGRAMFORMAT = 0,
-  /**
-   * @brief `void*` The program to be executed.
-   * @details This parameter is required. The program must be in the format
-   * specified by the @ref QDMI_JOB_PARAMETER_PROGRAMFORMAT parameter.
-   * If the program is invalid, the @ref QDMI_job_set_parameter function
-   * must return @ref QDMI_ERROR_INVALIDARGUMENT. If the program is valid, but
-   * the device cannot execute it, the @ref QDMI_job_set_parameter function must
-   * return @ref QDMI_ERROR_NOTSUPPORTED.
-   */
-  QDMI_JOB_PARAMETER_PROGRAM = 1,
-  /**
-   * @brief `size_t` The number of shots to execute for a quantum circuit job.
+   * @brief `size_t` The number of shots to execute for each program in a job.
    * @details If this parameter is not set, a device-specific default is used.
    */
   QDMI_JOB_PARAMETER_SHOTSNUM = 2,
+  /**
+   * @brief `uint32_t` The base seed for stochastic simulation and sampling.
+   * @details An omitted seed lets the device choose its own randomness.
+   * Every explicit seed, including zero, reproduces results for the same
+   * simulator version, program, inputs, shot count, and execution settings,
+   * independently of other jobs. The program at zero-based index `i` produces
+   * the same results as a single-program job with seed `base + i`, using
+   * unsigned 32-bit arithmetic.
+   * @note Implementations without seed support return @ref
+   * QDMI_ERROR_NOTSUPPORTED.
+   */
+  QDMI_JOB_PARAMETER_SEED = 3,
   /**
    * @brief The maximum value of the enum.
    * @details It can be used by drivers for bounds checking and validation of
@@ -660,7 +754,7 @@ enum QDMI_JOB_PARAMETER_T {
    * @attention This value must remain the last regular member of the enum
    * besides the custom members and must be updated when new members are added.
    */
-  QDMI_JOB_PARAMETER_MAX = 3,
+  QDMI_JOB_PARAMETER_MAX = 4,
   /**
    * @brief This enum value is reserved for a custom parameter.
    * @details The driver defines the meaning and the type of this parameter.
@@ -704,19 +798,20 @@ typedef enum QDMI_JOB_PARAMETER_T QDMI_Job_Parameter;
  *  the parameter (if specified by the @ref QDMI_Job_Parameter documentation).
  * @return @ref QDMI_ERROR_BADSTATE if the parameter cannot be set in the
  * current state of the job, for example, because the job is already submitted.
+ * @return @ref QDMI_ERROR_OUTOFMEM if a parameter value cannot be copied.
  * @return @ref QDMI_ERROR_PERMISSIONDENIED if the driver does not allow using
  * the @ref client_job_interface "client job interface" for the device in the
  * current session.
  * @return @ref QDMI_ERROR_FATAL if setting the parameter failed due to a fatal
  * error.
  *
- * @note By calling this function with @p value set to @c NULL, the function can
- * be used to check if the driver supports the specified parameter without
- * setting the parameter and without the need to provide a value.
+ * @note @parblock By calling this function with @p value set to @c NULL, the
+ * function can be used to check if the driver supports the specified parameter
+ * without setting the parameter and without the need to provide a value.
  *
- * @note For example, to check whether the device supports setting the number of
+ * For example, to check whether the device supports setting the number of
  * shots for a quantum circuit job, the following code pattern can be used:
- * ```
+ * @code{.cpp}
  * // Check if the device supports setting the number of shots.
  * auto ret = QDMI_job_set_parameter(
  *   job, QDMI_JOB_PARAMETER_SHOTSNUM, 0, nullptr);
@@ -729,10 +824,122 @@ typedef enum QDMI_JOB_PARAMETER_T QDMI_Job_Parameter;
  * size_t shots = 8192;
  * QDMI_job_set_parameter(
  *   job, QDMI_JOB_PARAMETER_SHOTSNUM, sizeof(size_t), &shots);
- * ```
+ * @endcode
+ * @endparblock
  */
-int QDMI_job_set_parameter(QDMI_Job job, QDMI_Job_Parameter param, size_t size,
-                           const void *value);
+QDMI_DRIVER_EXPORT int QDMI_job_set_parameter(QDMI_Job job,
+                                              QDMI_Job_Parameter param,
+                                              size_t size, const void *value);
+
+/**
+ * @brief Set one or more programs for a job.
+ * @details All programs use the same @p format and the same
+ * job parameters, including the shot count. On success, the driver replaces
+ * the complete program list with a deep copy of @p sizes and the
+ * program bytes. If validation or copying fails, the existing program list
+ * remains unchanged. A driver may convert the programs to a format supported
+ * by the device. A driver may use separate underlying jobs only if it preserves
+ * the single aggregate ID, lifecycle, cancellation, and retrieval contract. A
+ * driver that accepts a list must report its size through @ref
+ * QDMI_JOB_PROPERTY_PROGRAMSNUM and expose each result through @ref
+ * QDMI_job_get_results. A result's index equals its input program's index;
+ * execution order is unspecified. The list has one ID, status, wait operation,
+ * and cancellation operation. The job reaches @ref QDMI_JOB_STATUS_DONE only
+ * after all programs succeed. Failed or canceled jobs become
+ * terminal only after all programs have stopped. Optional per-program outcomes
+ * are available through @ref QDMI_job_get_program_status; results of
+ * successful programs remain accessible when other programs fail or are
+ * canceled.
+ * @param[in] job A handle to the job. Must not be @c NULL.
+ * @param[in] format The exact format of every program. Must be a valid
+ * @ref QDMI_Program_Format, including for a single program.
+ * @param[in] count The number of programs. Must be greater than zero. A support
+ * check succeeds only if the driver supports this exact cardinality
+ * with the configured job parameters.
+ * @param[in] sizes An array of @p count program sizes in bytes. Must not be
+ * @c NULL and each size must be greater than zero when @p programs is not
+ * @c NULL. A text program contains exactly one @c '\0' as its final byte.
+ * Binary programs are arbitrary nonempty byte sequences. When @p programs is
+ * @c NULL, @p sizes is ignored.
+ * @param[in] programs An array of @p count program pointers. When the array is
+ * not @c NULL, each pointer must not be @c NULL. The driver copies all input
+ * data before returning. If the array is @c NULL, the function checks support
+ * for the format and cardinality without changing the job.
+ * @return @ref QDMI_SUCCESS if the driver supports the count in @p format
+ * and, when @p programs is not @c NULL, set the complete list.
+ * @return @ref QDMI_ERROR_INVALIDARGUMENT if
+ *  - @p job is @c NULL, @p count is zero, or @p format is not valid,
+ *    or
+ *  - the driver supports program lists, @p programs is not @c NULL, and @p
+ *    sizes is @c NULL, an element of @p programs is @c NULL, an element of @p
+ *    sizes is zero, or a text program does not contain exactly one trailing
+ *    @c '\0'.
+ * @return @ref QDMI_ERROR_NOTSUPPORTED if the arguments are valid but the
+ * driver cannot accept the format, count, or programs with the configured
+ * job parameters. Reserved numeric values of removed formats also return
+ * @ref QDMI_ERROR_NOTSUPPORTED.
+ * @return @ref QDMI_ERROR_BADSTATE if programs cannot be set in the current
+ * state of the job, for example, because the job is already submitted.
+ * @return @ref QDMI_ERROR_PERMISSIONDENIED if the driver does not allow using
+ * the @ref client_job_interface "client job interface" for the device in the
+ * current session.
+ * @return @ref QDMI_ERROR_OUTOFMEM if the driver cannot copy the program list.
+ * @return @ref QDMI_ERROR_FATAL if setting the programs failed due to a fatal
+ * error.
+ */
+QDMI_DRIVER_EXPORT int QDMI_job_set_programs(QDMI_Job job,
+                                             QDMI_Program_Format format,
+                                             size_t count, const size_t *sizes,
+                                             const void *const *programs);
+
+/**
+ * @brief Retrieve one program in input order.
+ * @details The returned bytes include the terminating NUL for text formats.
+ * A retrieved job may return @ref QDMI_ERROR_NOTSUPPORTED when its original
+ * program bytes are unavailable. The program count is reported by @ref
+ * QDMI_JOB_PROPERTY_PROGRAMSNUM.
+ * @param[in] job The job to query. Must not be @c NULL.
+ * @param[in] program_index The zero-based program index.
+ * @param[in] size The size of @p data in bytes. Ignored if @p data is @c NULL.
+ * @param[out] data The buffer for the program bytes, or @c NULL for a size
+ * query.
+ * @param[out] size_ret The required buffer size, or @c NULL.
+ * @return @ref QDMI_SUCCESS if the program bytes were copied, or their size
+ * was returned when @p data is @c NULL.
+ * @return @ref QDMI_ERROR_NOTSUPPORTED if the original program is unavailable.
+ * @return @ref QDMI_ERROR_BADSTATE if no program list has been set.
+ * @return @ref QDMI_ERROR_OUTOFRANGE if @p program_index is out of range.
+ * @return @ref QDMI_ERROR_INVALIDARGUMENT if @p job is @c NULL or @p data is
+ * non-@c NULL and @p size is too small.
+ * @return @ref QDMI_ERROR_PERMISSIONDENIED if the session cannot access jobs.
+ * @return @ref QDMI_ERROR_FATAL if an unexpected error occurred.
+ */
+QDMI_DRIVER_EXPORT int QDMI_job_get_program(QDMI_Job job, size_t program_index,
+                                            size_t size, void *data,
+                                            size_t *size_ret);
+
+/**
+ * @brief Query the current status of one program in a job.
+ * @details Individual outcomes are optional. Once reached, a program's
+ * terminal status cannot change. An out-of-range index returns
+ * @ref QDMI_ERROR_OUTOFRANGE even if individual outcomes are unsupported;
+ * results of successful programs remain available when siblings fail or are
+ * canceled. A temporary retrieval failure is an error, not
+ * @ref QDMI_ERROR_NOTSUPPORTED.
+ * @param[in] job The job to query. Must not be @c NULL.
+ * @param[in] program_index The zero-based input program index.
+ * @param[out] status The program status. Must not be @c NULL.
+ * @return @ref QDMI_SUCCESS if the status was retrieved.
+ * @return @ref QDMI_ERROR_NOTSUPPORTED if individual outcomes are unavailable.
+ * @return @ref QDMI_ERROR_BADSTATE if no program list has been set or
+ * supported outcomes are not yet ready.
+ * @return @ref QDMI_ERROR_OUTOFRANGE if @p program_index is out of range.
+ * @return @ref QDMI_ERROR_INVALIDARGUMENT if @p job or @p status is @c NULL.
+ * @return @ref QDMI_ERROR_FATAL if an unexpected error occurred.
+ */
+QDMI_DRIVER_EXPORT int QDMI_job_get_program_status(QDMI_Job job,
+                                                   size_t program_index,
+                                                   QDMI_Job_Status *status);
 
 /**
  * @brief Enum of the job properties that can be queried via @ref
@@ -745,7 +952,8 @@ enum QDMI_JOB_PROPERTY_T {
   /**
    * @brief `char*` (string) The job's ID.
    * @details The ID must uniquely identify a job for the specific driver.
-   * It may be used to recover a @ref QDMI_Job handle upon failure.
+   * It may be used with @ref QDMI_session_retrieve_job_by_id to obtain a new
+   * @ref QDMI_Job handle for an existing remote job.
    * It may, for example, correspond to the job ID provided by the QDMI device
    * implementation via @ref QDMI_device_job_query_property as part of the
    * @ref device_interface "device interface" or may be generated by the driver.
@@ -753,22 +961,48 @@ enum QDMI_JOB_PROPERTY_T {
   QDMI_JOB_PROPERTY_ID = 0,
   /**
    * @brief @ref QDMI_Program_Format The format of the program to be executed.
-   * @note This property returns the value of the @ref
-   * QDMI_JOB_PARAMETER_PROGRAMFORMAT parameter.
+   * @details A query returns @ref QDMI_ERROR_BADSTATE until a format is set,
+   * or @ref QDMI_ERROR_NOTSUPPORTED if a retrieved job has no format metadata.
+   * This property returns the format set through @ref
+   * QDMI_job_set_programs.
    */
   QDMI_JOB_PROPERTY_PROGRAMFORMAT = 1,
+  /// Value 2 is reserved for the removed program property; do not reuse it.
   /**
-   * @brief `void*` The program to be executed.
-   * @note This property returns the value of the @ref
-   * QDMI_JOB_PARAMETER_PROGRAM parameter.
-   */
-  QDMI_JOB_PROPERTY_PROGRAM = 2,
-  /**
-   * @brief `size_t` The number of shots to execute for a quantum circuit job.
+   * @brief `size_t` The number of shots to execute for each program in a job.
    * @note This property returns the value of the @ref
    * QDMI_JOB_PARAMETER_SHOTSNUM parameter.
    */
   QDMI_JOB_PROPERTY_SHOTSNUM = 3,
+  /**
+   * @brief `size_t` The current number of jobs ahead of this job in its queue.
+   * @details Querying this property must refresh the job's status and queue
+   * position. The property can only be queried while the refreshed status is
+   * @ref QDMI_JOB_STATUS_QUEUED; otherwise, the query must return @ref
+   * QDMI_ERROR_BADSTATE.
+   * @par
+   * If the provider only exposes a lower bound, the implementation reports
+   * that lower bound. For example, a provider value of `>50` is reported as
+   * `50`.
+   * @par
+   * The property may yield @ref QDMI_ERROR_NOTSUPPORTED if the implementation
+   * cannot obtain a trustworthy queue position.
+   */
+  QDMI_JOB_PROPERTY_QUEUEPOSITION = 4,
+  /**
+   * @brief `size_t` The number of programs in the job.
+   * @details A single-program job reports one. A job has no program count until
+   * its program payload has been set; a query before that returns @ref
+   * QDMI_ERROR_BADSTATE. The count remains stable after submission.
+   */
+  QDMI_JOB_PROPERTY_PROGRAMSNUM = 5,
+  /**
+   * @brief `uint32_t` The base seed set through @ref QDMI_JOB_PARAMETER_SEED.
+   * @details A query returns @ref QDMI_ERROR_BADSTATE if no seed has been set,
+   * or @ref QDMI_ERROR_NOTSUPPORTED if the device does not support seeding or
+   * a retrieved job has no seed metadata.
+   */
+  QDMI_JOB_PROPERTY_SEED = 6,
   /**
    * @brief The maximum value of the enum.
    * @details It can be used by devices for bounds checking and validation of
@@ -777,7 +1011,7 @@ enum QDMI_JOB_PROPERTY_T {
    * @attention This value must remain the last regular member of the enum
    * besides the custom members and must be updated when new members are added.
    */
-  QDMI_JOB_PROPERTY_MAX = 4,
+  QDMI_JOB_PROPERTY_MAX = 7,
   /**
    * @brief This enum value is reserved for a custom parameter.
    * @details The driver defines the meaning and the type of this parameter.
@@ -825,15 +1059,15 @@ typedef enum QDMI_JOB_PROPERTY_T QDMI_Job_Property;
  * is not initialized because it has no default value and was not set.
  * @return @ref QDMI_ERROR_FATAL if an unexpected error occurred.
  *
- * @note By calling this function with @p value set to @c NULL, the function can
- * be used to check if the job supports the specified property without
- * retrieving the property and without the need to provide a buffer for it.
- * Additionally, the size of the buffer needed to retrieve the property is
+ * @note @parblock By calling this function with @p value set to @c NULL, the
+ * function can be used to check if the job supports the specified property
+ * without retrieving the property and without the need to provide a buffer for
+ * it. Additionally, the size of the buffer needed to retrieve the property is
  * returned in @p size_ret if @p size_ret is not @c NULL.
  *
- * @note For example, to query the id of a job, the following code pattern
+ * For example, to query the id of a job, the following code pattern
  * can be used:
- * ```
+ * @code{.cpp}
  * // Query the size of the property.
  * size_t size;
  * QDMI_job_query_property(
@@ -845,10 +1079,13 @@ typedef enum QDMI_JOB_PROPERTY_T QDMI_Job_Property;
  * // Query the property.
  * QDMI_job_query_property(
  *   job, QDMI_JOB_PROPERTY_NAME, size, name.data(), nullptr);
- * ```
+ * @endcode
+ * @endparblock
  */
-int QDMI_job_query_property(QDMI_Job job, QDMI_Job_Property prop, size_t size,
-                            void *value, size_t *size_ret);
+QDMI_DRIVER_EXPORT int QDMI_job_query_property(QDMI_Job job,
+                                               QDMI_Job_Property prop,
+                                               size_t size, void *value,
+                                               size_t *size_ret);
 
 /**
  * @brief Submit a job to the device.
@@ -859,13 +1096,14 @@ int QDMI_job_query_property(QDMI_Job job, QDMI_Job_Property prop, size_t size,
  * @param[in] job The job to submit. Must not be @c NULL.
  * @return @ref QDMI_SUCCESS if the job was successfully submitted.
  * @return @ref QDMI_ERROR_INVALIDARGUMENT if @p job is @c NULL.
- * @return @ref QDMI_ERROR_BADSTATE if the job is in an invalid state.
+ * @return @ref QDMI_ERROR_BADSTATE if a required program or format is missing
+ * or the job was retrieved.
  * @return @ref QDMI_ERROR_PERMISSIONDENIED if the driver does not allow using
  * the @ref client_job_interface "client job interface" for the device in the
  * current session.
  * @return @ref QDMI_ERROR_FATAL if the job submission failed.
  */
-int QDMI_job_submit(QDMI_Job job);
+QDMI_DRIVER_EXPORT int QDMI_job_submit(QDMI_Job job);
 
 /**
  * @brief Cancel an already submitted job.
@@ -880,7 +1118,7 @@ int QDMI_job_submit(QDMI_Job job);
  * current session.
  * @return @ref QDMI_ERROR_FATAL if the job could not be canceled.
  */
-int QDMI_job_cancel(QDMI_Job job);
+QDMI_DRIVER_EXPORT int QDMI_job_cancel(QDMI_Job job);
 
 /**
  * @brief Check the status of a job.
@@ -896,89 +1134,94 @@ int QDMI_job_cancel(QDMI_Job job);
  * current session.
  * @return @ref QDMI_ERROR_FATAL if the job status could not be checked.
  */
-int QDMI_job_check(QDMI_Job job, QDMI_Job_Status *status);
+QDMI_DRIVER_EXPORT int QDMI_job_check(QDMI_Job job, QDMI_Job_Status *status);
 
 /**
  * @brief Wait for a job to finish.
- * @details This function blocks until the job has either finished, has been
- * canceled, or the timeout has been reached.
+ * @details This function blocks until the job reaches @ref
+ * QDMI_JOB_STATUS_DONE, @ref QDMI_JOB_STATUS_CANCELED, or @ref
+ * QDMI_JOB_STATUS_FAILED, or until the timeout is reached. Call @ref
+ * QDMI_job_check after a successful wait to distinguish terminal states.
  * If @p timeout is not zero, this function returns latest after the specified
  * number of seconds.
  * @param[in] job The job to wait for. Must not be @c NULL.
  * @param[in] timeout The timeout in seconds.
- * If this is zero, the function waits indefinitely until the job has finished.
- * @return @ref QDMI_SUCCESS if the job is finished or canceled.
+ * If this is zero, the function waits indefinitely for a terminal state.
+ * @return @ref QDMI_SUCCESS if the job reached any terminal state.
  * @return @ref QDMI_ERROR_INVALIDARGUMENT if @p job is @c NULL.
  * @return @ref QDMI_ERROR_PERMISSIONDENIED if the driver does not allow using
  * the @ref client_job_interface "client job interface" for the device in the
  * current session.
  * @return @ref QDMI_ERROR_TIMEOUT if @p timeout is not zero and the job did not
- *   finish within the specified time.
+ * reach a terminal state within the specified time.
  * @return @ref QDMI_ERROR_FATAL if the job could not be waited for and this
- * function returns before the job has finished or has been canceled.
+ * function returns before the job reached a terminal state.
  */
-int QDMI_job_wait(QDMI_Job job, size_t timeout);
+QDMI_DRIVER_EXPORT int QDMI_job_wait(QDMI_Job job, size_t timeout);
 
 /**
- * @brief Retrieve the results of a job.
+ * @brief Retrieve one program's results from a job.
+ * @details Results are available when the selected program has succeeded, even
+ * if other programs are still running, failed, or canceled. Devices exposing
+ * only aggregate outcomes provide results after the job reaches @ref
+ * QDMI_JOB_STATUS_DONE.
  * @param[in] job The job to retrieve the results from. Must not be @c NULL.
+ * @param[in] program_index The zero-based program index. Must be less than
+ * @ref QDMI_JOB_PROPERTY_PROGRAMSNUM.
  * @param[in] result The result to retrieve. Must be one of the values specified
  * for @ref QDMI_Job_Result.
  * @param[in] size The size of the buffer pointed to by @p data in bytes. Must
- * be greater or equal to the size of the return type specified for the @ref
- * QDMI_Job_Result @p result, except when @p data is @c NULL, in which case it
- * is ignored.
- * @param[out] data A pointer to the memory location where the results will be
- * stored. If this is @c NULL, it is ignored.
- * @param[out] size_ret The actual size of the data being queried in bytes. If
- * this is @c NULL, it is ignored.
+ * be greater than or equal to the size of the requested result, except when
+ * @p data is @c NULL, in which case it is ignored.
+ * @param[out] data The buffer in which to store the result. If this is @c NULL,
+ * it is ignored.
+ * @param[out] size_ret The required buffer size in bytes. If this is @c NULL,
+ * it is ignored.
  * @return @ref QDMI_SUCCESS if the device supports the specified result and,
- * when @p data is not @c NULL, the results were successfully retrieved.
+ * when @p data is not @c NULL, retrieved it successfully.
+ * @return @ref QDMI_ERROR_NOTSUPPORTED if the device does not support the
+ * specified result.
+ * @return @ref QDMI_ERROR_BADSTATE if the selected program has not succeeded.
+ * @return @ref QDMI_ERROR_OUTOFRANGE if @p program_index is greater than or
+ * equal to the number of programs in the job.
  * @return @ref QDMI_ERROR_INVALIDARGUMENT if
  *  - @p job is @c NULL,
- *  - @p job has not finished,
- *  - @p job was canceled,
  *  - @p result is invalid, or
- *  - @p data is not @c NULL and @p size is smaller than the size of the data
- *    being queried.
+ *  - @p data is not @c NULL and @p size is too small.
  * @return @ref QDMI_ERROR_PERMISSIONDENIED if the driver does not allow using
  * the @ref client_job_interface "client job interface" for the device in the
  * current session.
- * @return @ref QDMI_ERROR_FATAL if an error occurred during the retrieval.
+ * @return @ref QDMI_ERROR_FATAL if an error occurred during retrieval.
  *
- * @note By calling this function with @p data set to @c NULL, the function can
- * be used to check if the device supports the specified result without
- * retrieving the result and without the need to provide a buffer for the
- * result.
- * Additionally, the size of the buffer needed to retrieve the result is
- * returned in @p size_ret if @p size_ret is not @c NULL.
+ * @note @parblock Calling this function with @p data set to @c NULL checks
+ * support and returns the required buffer size in @p size_ret when it is not @c
+ * NULL.
  *
- * @note For example, to query the measurement results of a quantum circuit job,
- * the following code pattern can be used:
- * ```
- * // Query the size of the result.
+ * For example, to query the first program's measurement results:
+ * @code{.cpp}
  * size_t size;
  * auto ret = QDMI_job_get_results(
- *   job, QDMI_JOB_RESULT_SHOTS, 0, nullptr, &size);
- *
- * // Allocate memory for the result.
- * std::string shots(size-1, '\0');
- *
- * // Query the result.
+ *   job, 0, QDMI_JOB_RESULT_SHOTS, 0, nullptr, &size);
+ * std::string shots(size, '\0');
  * QDMI_job_get_results(
- *   job, QDMI_JOB_RESULT_SHOTS, size, shots.data(), nullptr);
- * ```
+ *   job, 0, QDMI_JOB_RESULT_SHOTS, size, shots.data(), nullptr);
+ * shots.pop_back();
+ * @endcode
+ * @endparblock
  */
-int QDMI_job_get_results(QDMI_Job job, QDMI_Job_Result result, size_t size,
-                         void *data, size_t *size_ret);
+QDMI_DRIVER_EXPORT int QDMI_job_get_results(QDMI_Job job, size_t program_index,
+                                            QDMI_Job_Result result, size_t size,
+                                            void *data, size_t *size_ret);
 
 /**
  * @brief Free a job.
  * @details Free the resources associated with a job. Using a job handle after
- * it has been freed is undefined behavior.
+ * it has been freed is undefined behavior. Freeing a job handle does not
+ * necessarily cancel or delete the underlying job; this behavior is
+ * device-specific.
  * @param[in] job The job to free.
  */
-void QDMI_job_free(QDMI_Job job);
+QDMI_DRIVER_EXPORT void QDMI_job_free(QDMI_Job job);
 
 /** @} */ // end of client_job_interface
 

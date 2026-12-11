@@ -15,12 +15,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-cmake_minimum_required(VERSION 3.24...4.2)
+cmake_minimum_required(VERSION 3.28...4.5)
 
 project(
   qdmi-perceval
   LANGUAGES C CXX
-  VERSION 0.1.0
+  VERSION 0.2.0
   DESCRIPTION "QDMI Perceval device implementation")
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)

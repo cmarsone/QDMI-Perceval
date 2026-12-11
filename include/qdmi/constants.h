@@ -1,12 +1,12 @@
 /*
- * Copyright (c) 2024 - 2025 Munich Quantum Software Stack Project
+ * Copyright (c) 2024 - 2026 QDMI Maintainers
  * All rights reserved.
  *
  * Licensed under the Apache License v2.0 with LLVM Exceptions (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- * https://github.com/Munich-Quantum-Software-Stack/QDMI/blob/develop/LICENSE.md
+ * https://llvm.org/LICENSE.txt
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
@@ -22,7 +22,31 @@
  * and the @ref device_interface.
  */
 
-#pragma once
+#ifndef QDMI_CONSTANTS_H
+#define QDMI_CONSTANTS_H
+
+#include <stdint.h>
+
+/// Pack a Semantic Versioning release into 32 bits.
+/// Major and minor must fit in 10 bits each, and patch must fit in 12 bits.
+#define QDMI_MAKE_VERSION(major, minor, patch)                                 \
+  ((((uint32_t)(major) & 0x3FFU) << 22U) |                                     \
+   (((uint32_t)(minor) & 0x3FFU) << 12U) | ((uint32_t)(patch) & 0xFFFU))
+
+/// Extract the major component of a packed version.
+#define QDMI_VERSION_MAJOR(version) (((uint32_t)(version) >> 22U) & 0x3FFU)
+/// Extract the minor component of a packed version.
+#define QDMI_VERSION_MINOR(version) (((uint32_t)(version) >> 12U) & 0x3FFU)
+/// Extract the patch component of a packed version.
+#define QDMI_VERSION_PATCH(version) ((uint32_t)(version) & 0xFFFU)
+
+/// Check whether an enum value is outside its standard and custom ranges.
+/// Reserved standard values below PREFIX_MAX remain valid inputs that the
+/// implementation reports as unsupported.
+#define QDMI_IS_INVALID_ENUM_VALUE(value, PREFIX)                              \
+  ((value) >= PREFIX##_MAX && (value) != PREFIX##_CUSTOM1 &&                   \
+   (value) != PREFIX##_CUSTOM2 && (value) != PREFIX##_CUSTOM3 &&               \
+   (value) != PREFIX##_CUSTOM4 && (value) != PREFIX##_CUSTOM5)
 
 #ifdef __cplusplus
 extern "C" {
@@ -115,6 +139,18 @@ enum QDMI_DEVICE_SESSION_PARAMETER_T {
    */
   QDMI_DEVICE_SESSION_PARAMETER_PASSWORD = 5,
   /**
+   * @brief `QDMI_Child_Device` The child device to establish the session with.
+   * @details If the device manages child devices, a QDMI driver can establish
+   * a session with those child devices by setting this session parameter to the
+   * respective @ref QDMI_Child_Device handle.
+   * @par
+   * After initialization of this session, the device will forward any function
+   * call on this session to the job or query interface of the child device.
+   * @note This parameter can be unset by setting this parameter to `NULL`.
+   * @see QDMI_DEVICE_PROPERTY_CHILDDEVICES
+   */
+  QDMI_DEVICE_SESSION_PARAMETER_CHILDDEVICE = 6,
+  /**
    * @brief The maximum value of the enum.
    * @details It can be used by devices for bounds checking and validation of
    * function parameters.
@@ -122,7 +158,7 @@ enum QDMI_DEVICE_SESSION_PARAMETER_T {
    * @attention This value must remain the last regular member of the enum
    * besides the custom members and must be updated when new members are added.
    */
-  QDMI_DEVICE_SESSION_PARAMETER_MAX = 6,
+  QDMI_DEVICE_SESSION_PARAMETER_MAX = 7,
   /**
    * @brief This enum value is reserved for a custom parameter.
    * @details The device defines the meaning and the type of this parameter.
@@ -150,29 +186,26 @@ typedef enum QDMI_DEVICE_SESSION_PARAMETER_T QDMI_Device_Session_Parameter;
  * require them to be set.
  */
 enum QDMI_DEVICE_JOB_PARAMETER_T {
+  /// Value 0 is reserved for the removed program format parameter; do not reuse
+  /// it.
+  /// Value 1 is reserved for the removed program parameter; do not reuse it.
   /**
-   * @brief @ref QDMI_Program_Format The format of the program to be executed.
-   * @details This parameter is required. The device must support the specified
-   * program format. If the device does not support the specified program
-   * format, the @ref QDMI_device_job_set_parameter function must return @ref
-   * QDMI_ERROR_NOTSUPPORTED.
-   */
-  QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT = 0,
-  /**
-   * @brief `void*` The program to be executed.
-   * @details This parameter is required. The program must be in the format
-   * specified by the @ref QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT parameter.
-   * If the program is invalid, the @ref QDMI_device_job_set_parameter function
-   * must return @ref QDMI_ERROR_INVALIDARGUMENT. If the program is valid, but
-   * the device cannot execute it, the @ref QDMI_device_job_set_parameter
-   * function must return @ref QDMI_ERROR_NOTSUPPORTED.
-   */
-  QDMI_DEVICE_JOB_PARAMETER_PROGRAM = 1,
-  /**
-   * @brief `size_t` The number of shots to execute for a quantum circuit job.
+   * @brief `size_t` The number of shots to execute for each program in a job.
    * @details If this parameter is not set, a device-specific default is used.
    */
   QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM = 2,
+  /**
+   * @brief `uint32_t` The base seed for stochastic simulation and sampling.
+   * @details An omitted seed lets the device choose its own randomness.
+   * Every explicit seed, including zero, reproduces results for the same
+   * simulator version, program, inputs, shot count, and execution settings,
+   * independently of other jobs. The program at zero-based index `i` produces
+   * the same results as a single-program job with seed `base + i`, using
+   * unsigned 32-bit arithmetic.
+   * @note Implementations without seed support return @ref
+   * QDMI_ERROR_NOTSUPPORTED.
+   */
+  QDMI_DEVICE_JOB_PARAMETER_SEED = 3,
   /**
    * @brief The maximum value of the enum.
    * @details It can be used by devices for bounds checking and validation of
@@ -181,7 +214,7 @@ enum QDMI_DEVICE_JOB_PARAMETER_T {
    * @attention This value must remain the last regular member of the enum
    * besides the custom members and must be updated when new members are added.
    */
-  QDMI_DEVICE_JOB_PARAMETER_MAX = 3,
+  QDMI_DEVICE_JOB_PARAMETER_MAX = 4,
   /**
    * @brief This enum value is reserved for a custom parameter.
    * @details The device defines the meaning and the type of this parameter.
@@ -215,30 +248,57 @@ enum QDMI_DEVICE_JOB_PROPERTY_T {
    * @details The ID must uniquely identify a job for the specific device.
    * It should generally be universally unique (such as a UUID), to avoid
    * conflicts with other devices' job IDs.
-   * It may be used to recover a @ref QDMI_Device_Job handle upon device
-   * failure.
+   * It may be used with @ref QDMI_device_session_retrieve_device_job_by_id to
+   * obtain a new @ref QDMI_Device_Job handle for an existing remote job.
    * It may, for example, correspond to the job ID provided by the
    * device's API or may be generated by the QDMI Device implementation.
    */
   QDMI_DEVICE_JOB_PROPERTY_ID = 0,
   /**
    * @brief @ref QDMI_Program_Format The format of the program to be executed.
-   * @note This property returns the value of the @ref
-   * QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT parameter.
+   * @details A query returns @ref QDMI_ERROR_BADSTATE until a format is set,
+   * or @ref QDMI_ERROR_NOTSUPPORTED if a retrieved job has no format metadata.
+   * This property returns the format set through @ref
+   * QDMI_device_job_set_programs.
    */
   QDMI_DEVICE_JOB_PROPERTY_PROGRAMFORMAT = 1,
+  /// Value 2 is reserved for the removed program property; do not reuse it.
   /**
-   * @brief `void*` The program to be executed.
-   * @note This property returns the value of the @ref
-   * QDMI_DEVICE_JOB_PARAMETER_PROGRAM parameter.
-   */
-  QDMI_DEVICE_JOB_PROPERTY_PROGRAM = 2,
-  /**
-   * @brief `size_t` The number of shots to execute for a quantum circuit job.
+   * @brief `size_t` The number of shots to execute for each program in a job.
    * @note This property returns the value of the @ref
    * QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM parameter.
    */
   QDMI_DEVICE_JOB_PROPERTY_SHOTSNUM = 3,
+  /**
+   * @brief `size_t` The current number of jobs ahead of this job in its queue.
+   * @details Querying this property must refresh the job's status and queue
+   * position. The property can only be queried while the refreshed status is
+   * @ref QDMI_JOB_STATUS_QUEUED; otherwise, the query must return @ref
+   * QDMI_ERROR_BADSTATE.
+   * @par
+   * If the provider only exposes a lower bound, the implementation reports
+   * that lower bound. For example, a provider value of `>50` is reported as
+   * `50`.
+   * @par
+   * The property may yield @ref QDMI_ERROR_NOTSUPPORTED if the implementation
+   * cannot obtain a trustworthy queue position.
+   */
+  QDMI_DEVICE_JOB_PROPERTY_QUEUEPOSITION = 4,
+  /**
+   * @brief `size_t` The number of programs in the job.
+   * @details A single-program job reports one. A job has no program count until
+   * its program payload has been set; a query before that returns @ref
+   * QDMI_ERROR_BADSTATE. The count remains stable after submission.
+   */
+  QDMI_DEVICE_JOB_PROPERTY_PROGRAMSNUM = 5,
+  /**
+   * @brief `uint32_t` The base seed set through @ref
+   * QDMI_DEVICE_JOB_PARAMETER_SEED.
+   * @details A query returns @ref QDMI_ERROR_BADSTATE if no seed has been set,
+   * or @ref QDMI_ERROR_NOTSUPPORTED if the device does not support seeding or
+   * a retrieved job has no seed metadata.
+   */
+  QDMI_DEVICE_JOB_PROPERTY_SEED = 6,
   /**
    * @brief The maximum value of the enum.
    * @details It can be used by devices for bounds checking and validation of
@@ -247,7 +307,7 @@ enum QDMI_DEVICE_JOB_PROPERTY_T {
    * @attention This value must remain the last regular member of the enum
    * besides the custom members and must be updated when new members are added.
    */
-  QDMI_DEVICE_JOB_PROPERTY_MAX = 4,
+  QDMI_DEVICE_JOB_PROPERTY_MAX = 7,
   /**
    * @brief This enum value is reserved for a custom parameter.
    * @details The device defines the meaning and the type of this parameter.
@@ -318,31 +378,28 @@ enum QDMI_DEVICE_PROPERTY_T {
    */
   QDMI_DEVICE_PROPERTY_COUPLINGMAP = 7,
   /**
-   * @brief `size_t` Whether the device needs calibration.
-   * @details This flag indicates whether the device needs calibration.
-   * A value of zero indicates that the device does not need calibration, while
-   * any non-zero value indicates that the device needs calibration. It is up
-   * to the device to assign a specific meaning to the non-zero value.
-   *
-   * If a device reports that it needs calibration, a calibration run can be
-   * triggered by submitting a job with the @ref QDMI_Program_Format set to @ref
-   * QDMI_PROGRAM_FORMAT_CALIBRATION.
+   * Value 8 is reserved for the removed calibration advisory; do not reuse it.
    */
-  QDMI_DEVICE_PROPERTY_NEEDSCALIBRATION = 8,
   /**
-   * @brief @ref QDMI_Device_Pulse_Support_Level Whether the device supports
-   * pulse-level control.
-   * @details This property indicates the level of pulse-level control.
-   * If a device supports pulse-level control, it may provide additional
-   * functionality for pulse-level programming and execution.
+   * Value 9 is reserved for the removed pulse metadata; do not reuse it.
    */
-  QDMI_DEVICE_PROPERTY_PULSESUPPORT = 9,
   /**
    * @brief `char*` (string) The length unit reported by the device.
-   * @details The device implementation must report a known SI unit (e.g., "mm",
-   * "um", or "nm") for this property. A client querying a length value must
-   * first scale it using @ref QDMI_DEVICE_PROPERTY_LENGTHSCALEFACTOR. The
-   * resulting value is then interpreted in the unit specified by this property.
+   * @details The device implementation must report a null-terminated ASCII
+   * string containing exactly one of these case-sensitive symbols:
+   * `"qm"`, `"rm"`, `"ym"`, `"zm"`, `"am"`, `"fm"`, `"pm"`, `"nm"`, `"um"`,
+   * `"mm"`, `"cm"`, `"dm"`, `"m"`, `"dam"`, `"hm"`, `"km"`, `"Mm"`, `"Gm"`,
+   * `"Tm"`, `"Pm"`, `"Em"`, `"Zm"`, `"Ym"`, `"Rm"`, or `"Qm"`.
+   * These are the metre and its decimal multiples and submultiples from the
+   * [SI prefix table](https://www.bipm.org/en/measurement-units/si-prefixes),
+   * using ASCII `u` for micro. No other spellings are permitted: full names
+   * such as `"millimetre"`, whitespace, and Unicode micro prefixes (U+00B5 or
+   * U+03BC) are invalid. For example, `"um"` is valid; `"UM"` and `"u m"` are
+   * not. A device may choose any listed unit, but must use its listed spelling.
+   * A client must multiply a raw length value by
+   * @ref QDMI_DEVICE_PROPERTY_LENGTHSCALEFACTOR. The result is in the reported
+   * unit, including its prefix: raw `5`, scale factor `2`, and unit `"mm"`
+   * represent `10 mm`, or `0.01 m`.
    * @note If the device reports any length values, this property must be set.
    */
   QDMI_DEVICE_PROPERTY_LENGTHUNIT = 10,
@@ -358,10 +415,21 @@ enum QDMI_DEVICE_PROPERTY_T {
   QDMI_DEVICE_PROPERTY_LENGTHSCALEFACTOR = 11,
   /**
    * @brief `char*` (string) The duration unit reported by the device.
-   * @details The device implementation must report a known SI unit (e.g., "ms",
-   * "us", or "ns") for this property. A client querying a duration value must
-   * first scale it using @ref QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR. The
-   * resulting value is then interpreted in the unit specified by this property.
+   * @details The device implementation must report a null-terminated ASCII
+   * string containing exactly one of these case-sensitive symbols:
+   * `"qs"`, `"rs"`, `"ys"`, `"zs"`, `"as"`, `"fs"`, `"ps"`, `"ns"`, `"us"`,
+   * `"ms"`, `"cs"`, `"ds"`, `"s"`, `"das"`, `"hs"`, `"ks"`, `"Ms"`, `"Gs"`,
+   * `"Ts"`, `"Ps"`, `"Es"`, `"Zs"`, `"Ys"`, `"Rs"`, or `"Qs"`.
+   * These are the second and its decimal multiples and submultiples from the
+   * [SI prefix table](https://www.bipm.org/en/measurement-units/si-prefixes),
+   * using ASCII `u` for micro. No other spellings are permitted: full names
+   * such as `"nanosecond"`, whitespace, and Unicode micro prefixes (U+00B5 or
+   * U+03BC) are invalid. For example, `"us"` is valid; `"US"` and `"u s"` are
+   * not. A device may choose any listed unit, but must use its listed spelling.
+   * A client must multiply a raw duration value by
+   * @ref QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR. The result is in the
+   * reported unit, including its prefix: raw `5`, scale factor `2`, and unit
+   * `"ns"` represent `10 ns`, or `1e-8 s`.
    * @note If the device reports any duration values, this property must be set.
    */
   QDMI_DEVICE_PROPERTY_DURATIONUNIT = 12,
@@ -391,7 +459,7 @@ enum QDMI_DEVICE_PROPERTY_T {
    * @note Primarily relevant for neutral atom devices supporting dynamic atom
    * arrangement.
    * @see QDMI_DEVICE_PROPERTY_LENGTHUNIT
-   * @see QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
+   *      QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
    */
   QDMI_DEVICE_PROPERTY_MINATOMDISTANCE = 14,
   /**
@@ -403,6 +471,60 @@ enum QDMI_DEVICE_PROPERTY_T {
    */
   QDMI_DEVICE_PROPERTY_SUPPORTEDPROGRAMFORMATS = 15,
   /**
+   * @brief `QDMI_Child_Device*` (@ref QDMI_Child_Device list) A list of device
+   * handles corresponding to the device's child devices managed by this device.
+   * @details Some devices may manage multiple child devices, e.g., a
+   * multi-device system or a device with multiple processing units. This
+   * property provides access to the child devices as separate
+   * @ref QDMI_Child_Device handles.
+   * @par
+   * The property may yield @ref QDMI_ERROR_NOTSUPPORTED if the device does not
+   * have any child devices.
+   * @note Devices with child devices may have special job submission handling.
+   * Check the concrete device's job interface documentation.
+   */
+  QDMI_DEVICE_PROPERTY_CHILDDEVICES = 16,
+  /**
+   * @brief `size_t` The current number of jobs waiting to access the device.
+   * @details This property is a snapshot of the device's queue length and does
+   * not include jobs that are currently executing. If a provider exposes
+   * multiple queues for the device, the implementation reports the sum of the
+   * waiting jobs across those queues.
+   * @par
+   * If the provider only exposes a lower bound, the implementation reports
+   * that lower bound. For example, a provider value of `>50` is reported as
+   * `50`.
+   * @par
+   * The property may yield @ref QDMI_ERROR_NOTSUPPORTED if the implementation
+   * cannot obtain a trustworthy queue length.
+   */
+  QDMI_DEVICE_PROPERTY_QUEUELENGTH = 17,
+  /**
+   * @brief `char*` (string) The stable client-visible device identifier.
+   * @details When supported, the Client Interface returns a nonempty,
+   * NUL-terminated string. Clients may compare or store IDs but must not infer
+   * meaning from their text. IDs are unique within one initialized session
+   * and immutable for the lifetime of the corresponding @ref QDMI_Device
+   * handle. Equivalent sessions return the same ID across process restarts
+   * while the same logical resource exists. When saving an ID, also record
+   * which driver and configuration provide it. Different drivers may use the
+   * same ID for different devices.
+   *
+   * The ID identifies the logical resource. It is not a display name, endpoint,
+   * pointer value, credential, library version, or symbol prefix. A device
+   * implementation can report its configured default stable ID. The driver can
+   * override that ID to distinguish separately configured logical resources.
+   *
+   * This property is mandatory for configured top-level devices through
+   * @ref QDMI_device_query_device_property. A device implementation can return
+   * @ref QDMI_ERROR_NOTSUPPORTED through
+   * @ref QDMI_device_session_query_device_property; the driver then supplies
+   * the configured ID. Child devices may return @ref QDMI_ERROR_NOTSUPPORTED
+   * when no stable ID is available. Drivers need not generate IDs for child
+   * devices.
+   */
+  QDMI_DEVICE_PROPERTY_ID = 18,
+  /**
    * @brief The maximum value of the enum.
    * @details It can be used by devices for bounds checking and validation of
    * function parameters.
@@ -410,7 +532,7 @@ enum QDMI_DEVICE_PROPERTY_T {
    * @attention This value must remain the last regular member of the enum
    * besides the custom members and must be updated when new members are added.
    */
-  QDMI_DEVICE_PROPERTY_MAX = 16,
+  QDMI_DEVICE_PROPERTY_MAX = 19,
   /**
    * @brief This enum value is reserved for a custom property.
    * @details The device defines the meaning and the type of this property.
@@ -478,7 +600,7 @@ enum QDMI_SITE_PROPERTY_T {
    * @ref QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR property. The resulting value
    * is in units of @ref QDMI_DEVICE_PROPERTY_DURATIONUNIT.
    * @see QDMI_DEVICE_PROPERTY_DURATIONUNIT
-   * @see QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR
+   *      QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR
    */
   QDMI_SITE_PROPERTY_T1 = 1,
   /**
@@ -489,7 +611,7 @@ enum QDMI_SITE_PROPERTY_T {
    * @ref QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR property. The resulting value
    * is in units of @ref QDMI_DEVICE_PROPERTY_DURATIONUNIT.
    * @see QDMI_DEVICE_PROPERTY_DURATIONUNIT
-   * @see QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR
+   *      QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR
    */
   QDMI_SITE_PROPERTY_T2 = 2,
   /**
@@ -511,10 +633,10 @@ enum QDMI_SITE_PROPERTY_T {
    * @note This property is mainly required for neutral atom devices to report
    * the location of sites.
    * @see QDMI_DEVICE_PROPERTY_LENGTHUNIT
-   * @see QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
-   * @see QDMI_SITE_PROPERTY_XCOORDINATE
-   * @see QDMI_SITE_PROPERTY_YCOORDINATE
-   * @see QDMI_SITE_PROPERTY_ZCOORDINATE
+   *      QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
+   *      QDMI_SITE_PROPERTY_XCOORDINATE
+   *      QDMI_SITE_PROPERTY_YCOORDINATE
+   *      QDMI_SITE_PROPERTY_ZCOORDINATE
    */
   QDMI_SITE_PROPERTY_XCOORDINATE = 4,
   /**
@@ -531,10 +653,10 @@ enum QDMI_SITE_PROPERTY_T {
    * @note This property is mainly required for neutral atom devices to report
    * the location of sites.
    * @see QDMI_DEVICE_PROPERTY_LENGTHUNIT
-   * @see QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
-   * @see QDMI_SITE_PROPERTY_XCOORDINATE
-   * @see QDMI_SITE_PROPERTY_YCOORDINATE
-   * @see QDMI_SITE_PROPERTY_ZCOORDINATE
+   *      QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
+   *      QDMI_SITE_PROPERTY_XCOORDINATE
+   *      QDMI_SITE_PROPERTY_YCOORDINATE
+   *      QDMI_SITE_PROPERTY_ZCOORDINATE
    */
   QDMI_SITE_PROPERTY_YCOORDINATE = 5,
   /**
@@ -551,10 +673,10 @@ enum QDMI_SITE_PROPERTY_T {
    * @note This property is mainly required for neutral atom devices to report
    * the location of sites.
    * @see QDMI_DEVICE_PROPERTY_LENGTHUNIT
-   * @see QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
-   * @see QDMI_SITE_PROPERTY_XCOORDINATE
-   * @see QDMI_SITE_PROPERTY_YCOORDINATE
-   * @see QDMI_SITE_PROPERTY_ZCOORDINATE
+   *      QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
+   *      QDMI_SITE_PROPERTY_XCOORDINATE
+   *      QDMI_SITE_PROPERTY_YCOORDINATE
+   *      QDMI_SITE_PROPERTY_ZCOORDINATE
    */
   QDMI_SITE_PROPERTY_ZCOORDINATE = 6,
   /**
@@ -563,15 +685,15 @@ enum QDMI_SITE_PROPERTY_T {
    * just a point in space as a regular site. These kind of sites, namely zones,
    * are required to adequately represent global operations that act on all
    * qubits within a certain area, i.e., a zone.
-   * @note Zones are typically used in neutral atom devices, where the atoms are
-   * arranged in a 2D or 3D lattice, and operations can be applied to all
-   * atoms within a certain zone.
-   * @note This property defaults to `false`, i.e., if a device reports @ref
-   * QDMI_ERROR_NOTSUPPORTED for this property, it is assumed that the site is
-   * a regular site and not a zone.
+   * @note @parblock Zones are typically used in neutral atom devices, where the
+   * atoms are arranged in a 2D or 3D lattice, and operations can be applied to
+   * all atoms within a certain zone. This property defaults to `false`, i.e.,
+   * if a device reports @ref QDMI_ERROR_NOTSUPPORTED for this property, it is
+   * assumed that the site is a regular site and not a zone.
+   * @endparblock
    * @see QDMI_SITE_PROPERTY_XEXTENT
-   * @see QDMI_SITE_PROPERTY_YEXTENT
-   * @see QDMI_SITE_PROPERTY_ZEXTENT
+   *      QDMI_SITE_PROPERTY_YEXTENT
+   *      QDMI_SITE_PROPERTY_ZEXTENT
    */
   QDMI_SITE_PROPERTY_ISZONE = 7,
   /**
@@ -582,12 +704,12 @@ enum QDMI_SITE_PROPERTY_T {
    * `scale_factor` is the value of the @ref
    * QDMI_DEVICE_PROPERTY_LENGTHSCALEFACTOR property. The resulting value is in
    * units of @ref QDMI_DEVICE_PROPERTY_LENGTHUNIT.
-   * @note This property is mainly required for neutral atom devices to
-   * report the extent of zones, see @ref QDMI_SITE_PROPERTY_ISZONE.
-   * @note If the site is not a zone, this property must return @ref
-   * QDMI_ERROR_NOTSUPPORTED.
+   * @note @parblock This property is mainly required for neutral atom devices
+   * to report the extent of zones, see @ref QDMI_SITE_PROPERTY_ISZONE. If the
+   * site is not a zone, this property must return @ref QDMI_ERROR_NOTSUPPORTED.
+   * @endparblock
    * @see QDMI_DEVICE_PROPERTY_LENGTHUNIT
-   * @see QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
+   *      QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
    */
   QDMI_SITE_PROPERTY_XEXTENT = 8,
   /**
@@ -598,12 +720,12 @@ enum QDMI_SITE_PROPERTY_T {
    * `scale_factor` is the value of the @ref
    * QDMI_DEVICE_PROPERTY_LENGTHSCALEFACTOR property. The resulting value is in
    * units of @ref QDMI_DEVICE_PROPERTY_LENGTHUNIT.
-   * @note This property is mainly required for neutral atom devices to
-   * report the extent of zones, see @ref QDMI_SITE_PROPERTY_ISZONE.
-   * @note If the site is not a zone, this property must return @ref
-   * QDMI_ERROR_NOTSUPPORTED.
+   * @note @parblock This property is mainly required for neutral atom devices
+   * to report the extent of zones, see @ref QDMI_SITE_PROPERTY_ISZONE. If the
+   * site is not a zone, this property must return @ref QDMI_ERROR_NOTSUPPORTED.
+   * @endparblock
    * @see QDMI_DEVICE_PROPERTY_LENGTHUNIT
-   * @see QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
+   *      QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
    */
   QDMI_SITE_PROPERTY_YEXTENT = 9,
   /**
@@ -614,12 +736,12 @@ enum QDMI_SITE_PROPERTY_T {
    * `scale_factor` is the value of the @ref
    * QDMI_DEVICE_PROPERTY_LENGTHSCALEFACTOR property. The resulting value is in
    * units of @ref QDMI_DEVICE_PROPERTY_LENGTHUNIT.
-   * @note This property is mainly required for neutral atom devices to
-   * report the extent of zones, see @ref QDMI_SITE_PROPERTY_ISZONE.
-   * @note If the site is not a zone, this property must return @ref
-   * QDMI_ERROR_NOTSUPPORTED.
+   * @note @parblock This property is mainly required for neutral atom devices
+   * to report the extent of zones, see @ref QDMI_SITE_PROPERTY_ISZONE. If the
+   * site is not a zone, this property must return @ref QDMI_ERROR_NOTSUPPORTED.
+   * @endparblock
    * @see QDMI_DEVICE_PROPERTY_LENGTHUNIT
-   * @see QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
+   *      QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
    */
   QDMI_SITE_PROPERTY_ZEXTENT = 10,
   /**
@@ -686,7 +808,7 @@ enum QDMI_OPERATION_PROPERTY_T {
    * @ref QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR property. The resulting value
    * is in units of @ref QDMI_DEVICE_PROPERTY_DURATIONUNIT.
    * @see QDMI_DEVICE_PROPERTY_DURATIONUNIT
-   * @see QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR
+   *      QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR
    */
   QDMI_OPERATION_PROPERTY_DURATION = 3,
   /// `double` The fidelity of an operation.
@@ -707,7 +829,7 @@ enum QDMI_OPERATION_PROPERTY_T {
    * infeasible to define a coupling map. Instead, the coupling of atoms is
    * defined by the interaction radius of the operation.
    * @see QDMI_DEVICE_PROPERTY_LENGTHUNIT
-   * @see QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
+   *      QDMI_DEVICE_PROPERTY_LENGTSCALEFACTOR
    */
   QDMI_OPERATION_PROPERTY_INTERACTIONRADIUS = 5,
   /**
@@ -726,7 +848,7 @@ enum QDMI_OPERATION_PROPERTY_T {
    * crosstalk, the blocking radius of the operation must be respected when
    * scheduling operations.
    * @see QDMI_DEVICE_PROPERTY_LENGTHUNIT
-   * @see QDMI_DEVICE_PROPERTY_LENGTHSCALEFACTOR
+   *      QDMI_DEVICE_PROPERTY_LENGTHSCALEFACTOR
    */
   QDMI_OPERATION_PROPERTY_BLOCKINGRADIUS = 6,
   /**
@@ -753,7 +875,7 @@ enum QDMI_OPERATION_PROPERTY_T {
    * @note This property is primarily relevant for neutral atom devices, where a
    * laser can illuminate an entire array of atoms representing qubits.
    * @see QDMI_SITE_PROPERTY_ISZONE
-   * @see QDMI_OPERATION_PROPERTY_SITES
+   *      QDMI_OPERATION_PROPERTY_SITES
    */
   QDMI_OPERATION_PROPERTY_ISZONED = 8,
   /**
@@ -782,9 +904,9 @@ enum QDMI_OPERATION_PROPERTY_T {
    * @note This property is mainly required for neutral atom devices where atoms
    * representing qubits can be moved to different sites.
    * @see QDMI_DEVICE_PROPERTY_LENGTHUNIT
-   * @see QDMI_DEVICE_PROPERTY_LENGTHSCALEFACTOR
-   * @see QDMI_DEVICE_PROPERTY_DURATIONUNIT
-   * @see QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR
+   *      QDMI_DEVICE_PROPERTY_LENGTHSCALEFACTOR
+   *      QDMI_DEVICE_PROPERTY_DURATIONUNIT
+   *      QDMI_DEVICE_PROPERTY_DURATIONSCALEFACTOR
    */
   QDMI_OPERATION_PROPERTY_MEANSHUTTLINGSPEED = 10,
   /**
@@ -831,13 +953,13 @@ enum QDMI_JOB_STATUS_T {
   QDMI_JOB_STATUS_SUBMITTED = 1,
   /// The job was received, and is waiting to be executed.
   QDMI_JOB_STATUS_QUEUED = 2,
-  /// The job is running, and the result is not yet available.
+  /// One or more programs are still running.
   QDMI_JOB_STATUS_RUNNING = 3,
-  /// The job is done, and the result can be retrieved.
+  /// All programs succeeded, and their results can be retrieved.
   QDMI_JOB_STATUS_DONE = 4,
-  /// The job was canceled, and the result is not available.
+  /// The job stopped after cancellation; completed programs retain results.
   QDMI_JOB_STATUS_CANCELED = 5,
-  /// An error occurred in the job's lifecycle.
+  /// One or more programs failed, or another error occurred in the lifecycle.
   QDMI_JOB_STATUS_FAILED = 6
 };
 
@@ -959,12 +1081,8 @@ enum QDMI_PROGRAM_FORMAT_T {
    */
   QDMI_PROGRAM_FORMAT_QIRADAPTIVEMODULE = 5,
   /**
-   * @brief `void*` A calibration program.
-   * @details This program format is used to request the device to perform a
-   * calibration run. Triggering a calibration run does not require a program to
-   * be set via @ref QDMI_DEVICE_JOB_PARAMETER_PROGRAM.
+   * Value 6 is reserved for the removed calibration format; do not reuse it.
    */
-  QDMI_PROGRAM_FORMAT_CALIBRATION = 6,
   /**
    * @brief `void*` A QPY program.
    * @details A binary representation of a Qiskit `QuantumCircuit` in the
@@ -982,6 +1100,7 @@ enum QDMI_PROGRAM_FORMAT_T {
    * encoded as a JSON string.
    */
   QDMI_PROGRAM_FORMAT_IQMJSON = 8,
+  /// Value 9 is reserved for the removed batch-job format; do not reuse it.
   /**
    * @brief The maximum value of the enum.
    * @details It can be used by devices for bounds checking and validation of
@@ -990,7 +1109,7 @@ enum QDMI_PROGRAM_FORMAT_T {
    * @attention This value must remain the last regular member of the enum
    * besides the custom members and must be updated when new members are added.
    */
-  QDMI_PROGRAM_FORMAT_MAX = 9,
+  QDMI_PROGRAM_FORMAT_MAX = 10,
   /**
    * @brief This enum value is reserved for a custom program format.
    * @details The device defines the meaning and the type of this value.
@@ -1013,6 +1132,8 @@ typedef enum QDMI_PROGRAM_FORMAT_T QDMI_Program_Format;
 
 /**
  * @brief Enum of the formats the results can be returned in.
+ * @details Each result applies to the program index passed to @ref
+ * QDMI_job_get_results or @ref QDMI_device_job_get_results.
  */
 enum QDMI_JOB_RESULT_T {
   /**
@@ -1069,7 +1190,7 @@ enum QDMI_JOB_RESULT_T {
    * @details The complex amplitudes are stored in the same way as the dense
    * state vector, but only for the non-zero amplitudes.
    * @see QDMI_JOB_RESULT_STATEVECTOR_DENSE
-   * @see QDMI_JOB_RESULT_STATEVECTOR_SPARSE_KEYS
+   *      QDMI_JOB_RESULT_STATEVECTOR_SPARSE_KEYS
    */
   QDMI_JOB_RESULT_STATEVECTOR_SPARSE_VALUES = 6,
   /**
@@ -1087,7 +1208,7 @@ enum QDMI_JOB_RESULT_T {
    * @details The probabilities are stored in the same way as the dense
    * probabilities, but only for the non-zero probabilities.
    * @see QDMI_JOB_RESULT_PROBABILITIES_DENSE
-   * @see QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS
+   *      QDMI_JOB_RESULT_PROBABILITIES_SPARSE_KEYS
    */
   QDMI_JOB_RESULT_PROBABILITIES_SPARSE_VALUES = 8,
   /**
@@ -1119,47 +1240,10 @@ enum QDMI_JOB_RESULT_T {
 /// Job result type.
 typedef enum QDMI_JOB_RESULT_T QDMI_Job_Result;
 
-/**
- * @brief Enum to indicate the level of pulse support a device has.
- */
-enum QDMI_DEVICE_PULSE_SUPPORT_LEVEL_T {
-  /// The device does not support pulse-level control.
-  QDMI_DEVICE_PULSE_SUPPORT_LEVEL_NONE = 0,
-  /**
-   * @brief The device supports pulse-level control at an abstraction level of
-   * @ref QDMI_Site.
-   * @details This means that the device can execute pulse-level
-   * instructions on the sites of the device.
-   * This level of support is sufficient for most devices that can execute
-   * quantum circuits with pulse-level control, as it allows the device to
-   * execute pulse-level instructions on the sites of the device.
-   * @see QDMI_Site for more information on the site abstraction.
-   */
-  QDMI_DEVICE_PULSE_SUPPORT_LEVEL_SITE = 1,
-  /**
-   * @brief The device supports pulse-level control at an abstraction level of
-   * `QDMI_Pulse_Channel`.
-   * @details This means that the device can execute pulse-level instructions on
-   * the channels of the device.
-   * This level of support is sufficient for devices that can execute quantum
-   * circuits with pulse-level control on a channel basis, such as devices that
-   * use a single channel for all sites.
-   */
-  QDMI_DEVICE_PULSE_SUPPORT_LEVEL_CHANNEL = 2,
-  /**
-   * @brief The device supports pulse-level control at an abstraction level of
-   * @ref QDMI_Site and `QDMI_Pulse_Channel`.
-   * @details This means that the device can execute pulse-level instructions on
-   * both the sites and channels of the device.
-   */
-  QDMI_DEVICE_PULSE_SUPPORT_LEVEL_SITEANDCHANNEL = 3,
-};
-
-/// Pulse support level type.
-typedef enum QDMI_DEVICE_PULSE_SUPPORT_LEVEL_T QDMI_Device_Pulse_Support_Level;
-
 // NOLINTEND(performance-enum-size, modernize-use-using)
 
 #ifdef __cplusplus
 } // extern "C"
 #endif
+
+#endif // QDMI_CONSTANTS_H

@@ -25,7 +25,14 @@ import sys
 from importlib.metadata import distribution
 from pathlib import Path
 
-__all__ = ["PCVL_QDMI_CMAKE_DIR", "PCVL_QDMI_INCLUDE_DIR", "PCVL_QDMI_LIBRARY_PATH", "__version__"]
+__all__ = [
+    "PCVL_QDMI_CATALOG_PATH",
+    "PCVL_QDMI_CMAKE_DIR",
+    "PCVL_QDMI_DEVICE_ID",
+    "PCVL_QDMI_INCLUDE_DIR",
+    "PCVL_QDMI_LIBRARY_PATH",
+    "__version__",
+]
 
 
 def __dir__() -> list[str]:
@@ -56,6 +63,10 @@ _dist = distribution("qdmi-perceval")
 __version__ = _dist.version
 _data = _require_directory(Path(str(_dist.locate_file("perceval/qdmi/data"))))
 PCVL_QDMI_LIBRARY_PATH = _resolve_library(_data, sys.platform)
+PCVL_QDMI_DEVICE_ID = "perceval.default"
+PCVL_QDMI_CATALOG_PATH = PCVL_QDMI_LIBRARY_PATH.with_name("qdmi-perceval.qdmi.json")
+if not PCVL_QDMI_CATALOG_PATH.is_file():
+    raise FileNotFoundError(PCVL_QDMI_CATALOG_PATH)
 PCVL_QDMI_INCLUDE_DIR = _require_directory(_data / "include")
 PCVL_QDMI_CMAKE_DIR = _require_directory(_data / "share" / "cmake" / "qdmi-perceval")
 del _dist, _data

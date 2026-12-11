@@ -31,6 +31,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 CUSTOM1 = 999999995
+JOB_PARAMETER_SHOTSNUM = 2
+JOB_PROPERTY_SHOTSNUM = 3
+JOB_PROPERTY_PROGRAMSNUM = 5
+ERROR_OUTOFRANGE = -6
+ERROR_INVALIDARGUMENT = -7
+ERROR_BADSTATE = -10
 PROFILE = {
     "version": 1,
     "encoding": "dual_rail",
@@ -81,6 +87,18 @@ def native() -> ct.CDLL:
         "device_session_create_device_job": ([ct.c_void_p, ct.POINTER(ct.c_void_p)], ct.c_int),
         "device_job_free": ([ct.c_void_p], None),
         "device_job_set_parameter": ([ct.c_void_p, ct.c_int, ct.c_size_t, ct.c_void_p], ct.c_int),
+        "device_job_set_programs": (
+            [ct.c_void_p, ct.c_int, ct.c_size_t, ct.POINTER(ct.c_size_t), ct.POINTER(ct.c_void_p)],
+            ct.c_int,
+        ),
+        "device_job_get_program": (
+            [ct.c_void_p, ct.c_size_t, ct.c_size_t, ct.c_void_p, ct.POINTER(ct.c_size_t)],
+            ct.c_int,
+        ),
+        "device_job_get_results": (
+            [ct.c_void_p, ct.c_size_t, ct.c_int, ct.c_size_t, ct.c_void_p, ct.POINTER(ct.c_size_t)],
+            ct.c_int,
+        ),
         "device_job_query_property": (
             [ct.c_void_p, ct.c_int, ct.c_size_t, ct.c_void_p, ct.POINTER(ct.c_size_t)],
             ct.c_int,
@@ -138,7 +156,8 @@ def test_native_library_exports_the_complete_device_interface(native: ct.CDLL) -
         "device_job_cancel",
         "device_job_check",
         "device_job_wait",
-        "device_job_get_results",
+        "device_job_get_program_status",
+        "device_session_retrieve_device_job_by_id",
     ):
         assert getattr(native, "PCVL_QDMI_" + name)
     with pytest.raises(AttributeError):
@@ -175,20 +194,32 @@ def test_native_job_parameters_round_trip_without_submission(native: ct.CDLL, se
     assert native.PCVL_QDMI_device_session_create_device_job(session, ct.byref(job)) == 0
     try:
         program = json.dumps({"pcvl_version": "1.0.0", "payload": {"command": "sample_count"}}).encode()
-        assert native.PCVL_QDMI_device_job_set_parameter(job, 1, len(program), program) == 0
+        program_buffer = ct.create_string_buffer(program)
+        sizes = (ct.c_size_t * 1)(ct.sizeof(program_buffer))
+        programs = (ct.c_void_p * 1)(ct.cast(program_buffer, ct.c_void_p))
+        assert native.PCVL_QDMI_device_job_set_programs(job, CUSTOM1, 1, sizes, programs) == 0
+
+        program_count = read_bytes(native.PCVL_QDMI_device_job_query_property, job, JOB_PROPERTY_PROGRAMSNUM)
+        assert ct.c_size_t.from_buffer_copy(program_count).value == 1
+        assert read_bytes(native.PCVL_QDMI_device_job_get_program, job, 0) == program + b"\0"
+        assert native.PCVL_QDMI_device_job_get_results(job, 1, CUSTOM1, 0, None, None) == ERROR_OUTOFRANGE
+        assert native.PCVL_QDMI_device_job_get_results(job, 0, CUSTOM1, 0, None, None) == ERROR_BADSTATE
+
         shots = ct.c_size_t(37)
-        assert native.PCVL_QDMI_device_job_set_parameter(job, 2, ct.sizeof(shots), ct.byref(shots)) == 0
-        effective = json.loads(read_bytes(native.PCVL_QDMI_device_job_query_property, job, 2))
-        assert effective["platform_name"] == "local:wheel-test"
-        assert effective["payload"]["max_shots"] == 37
+        assert native.PCVL_QDMI_device_job_set_parameter(job, JOB_PARAMETER_SHOTSNUM, ct.sizeof(shots), ct.byref(shots)) == 0
         actual = ct.c_size_t()
         required = ct.c_size_t()
         assert (
-            native.PCVL_QDMI_device_job_query_property(job, 3, ct.sizeof(actual), ct.byref(actual), ct.byref(required))
+            native.PCVL_QDMI_device_job_query_property(
+                job, JOB_PROPERTY_SHOTSNUM, ct.sizeof(actual), ct.byref(actual), ct.byref(required)
+            )
             == 0
         )
         assert actual.value == 37
         assert required.value == ct.sizeof(ct.c_size_t)
-        assert native.PCVL_QDMI_device_job_set_parameter(job, 2, ct.sizeof(shots) - 1, ct.byref(shots)) == -7
+        assert (
+            native.PCVL_QDMI_device_job_set_parameter(job, JOB_PARAMETER_SHOTSNUM, ct.sizeof(shots) - 1, ct.byref(shots))
+            == ERROR_INVALIDARGUMENT
+        )
     finally:
         native.PCVL_QDMI_device_job_free(job)

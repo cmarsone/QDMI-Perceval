@@ -54,6 +54,7 @@ enum class SessionStatus : unsigned char { Allocated, Initialized };
 struct DeviceConfig {
   std::string library;
   std::string prefix;
+  std::string id;
   std::optional<std::string> base_url;
   std::optional<std::string> platform;
   std::optional<std::string> profile;
@@ -73,8 +74,13 @@ struct QDMI_Library {
   decltype(QDMI_device_session_set_parameter) *device_session_set_parameter{};
   decltype(QDMI_device_session_create_device_job)
       *device_session_create_device_job{};
+  decltype(QDMI_device_session_retrieve_device_job_by_id)
+      *device_session_retrieve_device_job_by_id{};
   decltype(QDMI_device_job_free) *device_job_free{};
   decltype(QDMI_device_job_set_parameter) *device_job_set_parameter{};
+  decltype(QDMI_device_job_set_programs) *device_job_set_programs{};
+  decltype(QDMI_device_job_get_program) *device_job_get_program{};
+  decltype(QDMI_device_job_get_program_status) *device_job_get_program_status{};
   decltype(QDMI_device_job_query_property) *device_job_query_property{};
   decltype(QDMI_device_job_submit) *device_job_submit{};
   decltype(QDMI_device_job_cancel) *device_job_cancel{};
@@ -307,6 +313,7 @@ int read_config(const std::filesystem::path &path,
   }
   const auto directory = std::filesystem::absolute(path).parent_path();
   std::set<std::pair<std::string, std::string>> seen;
+  std::unordered_set<std::string> seen_ids;
   std::string line;
   while (std::getline(file, line)) {
     std::vector<std::string> tokens;
@@ -316,9 +323,8 @@ int read_config(const std::filesystem::path &path,
     if (tokens.empty()) {
       continue;
     }
-    if ((tokens.size() != 2 && tokens.size() != 4 && tokens.size() != 5) ||
-        tokens[0].empty() || !valid_prefix(tokens[1]) ||
-        (tokens.size() > 2 && tokens[1] != "PCVL") ||
+    if (tokens.size() < 2 || tokens[0].empty() || !valid_prefix(tokens[1]) ||
+        (tokens.size() >= 4 && tokens[1] != "PCVL") ||
         (tokens.size() == 5 && tokens[4].empty())) {
       return QDMI_ERROR_INVALIDARGUMENT;
     }
@@ -328,7 +334,11 @@ int read_config(const std::filesystem::path &path,
                          ? relative_to(directory, tokens[0]).string()
                          : tokens[0];
     config.prefix = std::move(tokens[1]);
-    if (!seen.emplace(config.library, config.prefix).second) {
+    config.id = tokens.size() == 3
+                    ? std::move(tokens[2])
+                    : "device." + std::to_string(configs.size() + 1);
+    if (config.id.empty() || !seen_ids.insert(config.id).second ||
+        !seen.emplace(config.library, config.prefix).second) {
       return QDMI_ERROR_INVALIDARGUMENT;
     }
     if (tokens.size() >= 4) {
@@ -382,6 +392,12 @@ int load_library(const DeviceConfig &config,
   LOAD_SYMBOL(*library, device_session_init);
   LOAD_SYMBOL(*library, device_session_free);
   LOAD_SYMBOL(*library, device_session_set_parameter);
+  // Resolve the complete 1.4 Device API before making any calls into the DSO.
+  // The result getter retains its symbol name but has a different signature.
+  LOAD_SYMBOL(*library, device_job_set_programs);
+  LOAD_SYMBOL(*library, device_job_get_program);
+  LOAD_SYMBOL(*library, device_job_get_program_status);
+  LOAD_SYMBOL(*library, device_session_retrieve_device_job_by_id);
   LOAD_SYMBOL(*library, device_session_create_device_job);
   LOAD_SYMBOL(*library, device_job_free);
   LOAD_SYMBOL(*library, device_job_set_parameter);
@@ -448,6 +464,23 @@ int configure_device(QDMI_Device_impl_d &device,
   return device.library->device_session_init(device.device_session);
 }
 
+int register_job(std::unique_ptr<QDMI_Job_impl_d> allocated, QDMI_Job *job) {
+  if (allocated->device_job == nullptr) {
+    return QDMI_ERROR_FATAL;
+  }
+  auto *handle = allocated.get();
+  auto &jobs = allocated->device->session->jobs;
+  jobs.insert(handle);
+  try {
+    state().jobs.emplace(handle, std::move(allocated));
+  } catch (...) {
+    jobs.erase(handle);
+    throw;
+  }
+  *job = handle;
+  return QDMI_SUCCESS;
+}
+
 void free_job(QDMI_Job job) {
   auto &driver = state();
   const auto found = driver.jobs.find(job);
@@ -490,6 +523,10 @@ std::optional<std::string> parameter_text(size_t size, const void *value) {
   catch (...) {                                                                \
     return QDMI_ERROR_FATAL;                                                   \
   }
+
+uint32_t QDMI_driver_get_client_abi_version() {
+  return QDMI_CLIENT_ABI_VERSION;
+}
 
 int QDMI_driver_init() try {
   auto &driver = state();
@@ -549,7 +586,10 @@ int QDMI_session_alloc(QDMI_Session *session) try {
   *session = nullptr;
   auto &driver = state();
   if (!driver.initialized) {
-    return QDMI_ERROR_BADSTATE;
+    const auto rc = QDMI_driver_init();
+    if (rc != QDMI_SUCCESS) {
+      return rc;
+    }
   }
   auto allocated = std::make_unique<QDMI_Session_impl_d>();
   auto *handle = allocated.get();
@@ -706,19 +746,30 @@ int QDMI_device_create_job(QDMI_Device device, QDMI_Job *job) try {
   if (rc != QDMI_SUCCESS) {
     return rc;
   }
-  if (allocated->device_job == nullptr) {
-    return QDMI_ERROR_FATAL;
+  return register_job(std::move(allocated), job);
+}
+DRIVER_CATCH_ERRORS
+
+int QDMI_session_retrieve_job_by_id(QDMI_Device device, const char *job_id,
+                                    QDMI_Job *job) try {
+  if (job != nullptr) {
+    *job = nullptr;
   }
-  auto *handle = allocated.get();
-  device->session->jobs.insert(handle);
-  try {
-    state().jobs.emplace(handle, std::move(allocated));
-  } catch (...) {
-    device->session->jobs.erase(handle);
-    throw;
+  if (!known_device(device) || job_id == nullptr || *job_id == '\0' ||
+      job == nullptr) {
+    return QDMI_ERROR_INVALIDARGUMENT;
   }
-  *job = handle;
-  return QDMI_SUCCESS;
+  if (!device->session->readwrite) {
+    return QDMI_ERROR_PERMISSIONDENIED;
+  }
+  auto retrieved = std::make_unique<QDMI_Job_impl_d>();
+  retrieved->device = device;
+  const auto rc = device->library->device_session_retrieve_device_job_by_id(
+      device->device_session, job_id, &retrieved->device_job);
+  if (rc != QDMI_SUCCESS) {
+    return rc;
+  }
+  return register_job(std::move(retrieved), job);
 }
 DRIVER_CATCH_ERRORS
 
@@ -736,15 +787,44 @@ int QDMI_job_set_parameter(QDMI_Job job, QDMI_Job_Parameter param, size_t size,
                   QDMI_JOB_PARAMETER_CUSTOM5)) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-  if (value != nullptr &&
-      ((param == QDMI_JOB_PARAMETER_PROGRAMFORMAT &&
-        size != sizeof(QDMI_Program_Format)) ||
-       (param == QDMI_JOB_PARAMETER_SHOTSNUM && size != sizeof(size_t)))) {
+  if (value != nullptr && param == QDMI_JOB_PARAMETER_SHOTSNUM &&
+      size != sizeof(size_t)) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
   return job->device->library->device_job_set_parameter(
       job->device_job, static_cast<QDMI_Device_Job_Parameter>(param), size,
       value);
+}
+DRIVER_CATCH_ERRORS
+
+int QDMI_job_set_programs(QDMI_Job job, QDMI_Program_Format format, size_t count,
+                          const size_t *sizes,
+                          const void *const *programs) try {
+  if (!known_job(job)) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  return job->device->library->device_job_set_programs(
+      job->device_job, format, count, sizes, programs);
+}
+DRIVER_CATCH_ERRORS
+
+int QDMI_job_get_program(QDMI_Job job, size_t program_index, size_t size,
+                         void *data, size_t *size_ret) try {
+  if (!known_job(job)) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  return job->device->library->device_job_get_program(
+      job->device_job, program_index, size, data, size_ret);
+}
+DRIVER_CATCH_ERRORS
+
+int QDMI_job_get_program_status(QDMI_Job job, size_t program_index,
+                                QDMI_Job_Status *status) try {
+  if (!known_job(job) || status == nullptr) {
+    return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  return job->device->library->device_job_get_program_status(
+      job->device_job, program_index, status);
 }
 DRIVER_CATCH_ERRORS
 
@@ -793,15 +873,16 @@ int QDMI_job_wait(QDMI_Job job, size_t timeout) try {
 }
 DRIVER_CATCH_ERRORS
 
-int QDMI_job_get_results(QDMI_Job job, QDMI_Job_Result result, size_t size,
-                         void *data, size_t *size_ret) try {
+int QDMI_job_get_results(QDMI_Job job, size_t program_index,
+                         QDMI_Job_Result result, size_t size, void *data,
+                         size_t *size_ret) try {
   if (!known_job(job) ||
       !valid_enum(result, QDMI_JOB_RESULT_MAX, QDMI_JOB_RESULT_CUSTOM1,
                   QDMI_JOB_RESULT_CUSTOM5)) {
     return QDMI_ERROR_INVALIDARGUMENT;
   }
-  return job->device->library->device_job_get_results(job->device_job, result,
-                                                      size, data, size_ret);
+  return job->device->library->device_job_get_results(
+      job->device_job, program_index, result, size, data, size_ret);
 }
 DRIVER_CATCH_ERRORS
 
@@ -812,6 +893,20 @@ int QDMI_device_query_device_property(QDMI_Device device,
       !valid_enum(prop, QDMI_DEVICE_PROPERTY_MAX, QDMI_DEVICE_PROPERTY_CUSTOM1,
                   QDMI_DEVICE_PROPERTY_CUSTOM5)) {
     return QDMI_ERROR_INVALIDARGUMENT;
+  }
+  if (prop == QDMI_DEVICE_PROPERTY_ID) {
+    const auto &id = device->library->config.id;
+    const auto bytes = id.size() + 1;
+    if (size_ret != nullptr) {
+      *size_ret = bytes;
+    }
+    if (value != nullptr) {
+      if (size < bytes) {
+        return QDMI_ERROR_INVALIDARGUMENT;
+      }
+      std::memcpy(value, id.c_str(), bytes);
+    }
+    return QDMI_SUCCESS;
   }
   return device->library->device_session_query_device_property(
       device->device_session, prop, size, value, size_ret);

@@ -13,7 +13,6 @@ int main(void) {
   size_t actual = 0;
   size_t bytes = 0;
   const size_t shots = 5;
-  const QDMI_Program_Format format = QDMI_PROGRAM_FORMAT_CUSTOM1;
   char name[3] = {0};
   int result = 1;
   const char profile[] =
@@ -23,6 +22,9 @@ int main(void) {
       "\"qubits_num\":1,\"parameters_num\":1,\"sites\":[[7],[12]]}]}";
   const char program[] =
       "{\"pcvl_version\":\"1.0.0\",\"payload\":{\"command\":\"sample_count\"}}";
+  const size_t program_size = sizeof(program);
+  const void *program_data = program;
+  char returned_program[sizeof(program)];
 
 #define CHECK(call)                                                            \
   do {                                                                         \
@@ -73,10 +75,16 @@ int main(void) {
       sizeof(name), name, NULL));
   REQUIRE(strcmp(name, "rz") == 0);
   CHECK(PCVL_QDMI_device_session_create_device_job(session, &job));
-  CHECK(PCVL_QDMI_device_job_set_parameter(
-      job, QDMI_DEVICE_JOB_PARAMETER_PROGRAMFORMAT, sizeof(format), &format));
-  CHECK(PCVL_QDMI_device_job_set_parameter(
-      job, QDMI_DEVICE_JOB_PARAMETER_PROGRAM, sizeof(program) - 1, program));
+  CHECK(PCVL_QDMI_device_job_set_programs(
+      job, QDMI_PROGRAM_FORMAT_CUSTOM1, 1, &program_size, &program_data));
+  CHECK(PCVL_QDMI_device_job_query_property(
+      job, QDMI_DEVICE_JOB_PROPERTY_PROGRAMSNUM, sizeof(count), &count,
+      &bytes));
+  REQUIRE(count == 1 && bytes == sizeof(count));
+  CHECK(PCVL_QDMI_device_job_get_program(
+      job, 0, sizeof(returned_program), returned_program, &bytes));
+  REQUIRE(bytes == sizeof(program) &&
+          memcmp(program, returned_program, sizeof(program)) == 0);
   CHECK(PCVL_QDMI_device_job_set_parameter(
       job, QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM, sizeof(shots), &shots));
   CHECK(PCVL_QDMI_device_job_query_property(

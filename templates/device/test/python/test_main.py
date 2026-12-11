@@ -21,7 +21,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from perceval.qdmi import PCVL_QDMI_CMAKE_DIR, PCVL_QDMI_INCLUDE_DIR, PCVL_QDMI_LIBRARY_PATH, __version__
+from perceval.qdmi import (
+    PCVL_QDMI_CATALOG_PATH,
+    PCVL_QDMI_CMAKE_DIR,
+    PCVL_QDMI_INCLUDE_DIR,
+    PCVL_QDMI_LIBRARY_PATH,
+    __version__,
+)
 
 if TYPE_CHECKING:
     from pytest_console_scripts import ScriptRunner
@@ -69,6 +75,7 @@ def test_cli_paths_are_exact_not_parent_directories(script_runner: ScriptRunner)
         ("--include_dir", PCVL_QDMI_INCLUDE_DIR),
         ("--cmake_dir", PCVL_QDMI_CMAKE_DIR),
         ("--lib_path", PCVL_QDMI_LIBRARY_PATH),
+        ("--catalog_path", PCVL_QDMI_CATALOG_PATH),
     ):
         result = script_runner.run(["qdmi-perceval", option])
         assert result.success

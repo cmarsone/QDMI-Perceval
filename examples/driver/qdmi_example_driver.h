@@ -26,6 +26,7 @@
  * of these forms, using C++ std::quoted double-quoted strings when needed:
  * @code
  * library prefix
+ * library prefix device_id
  * library PCVL base_url platform_name
  * library PCVL base_url platform_name profile_file
  * @endcode
@@ -33,8 +34,10 @@
  * containing a directory component and all profile paths are resolved relative
  * to the configuration file's directory. Bare library filenames retain the
  * operating system loader's search rules. Duplicate library/prefix pairs and
- * malformed lines and configurations with no device fail initialization
- * transactionally. The optional extension
+ * device IDs, malformed lines, and configurations with no device fail
+ * initialization transactionally. Without an explicit ID, the driver assigns
+ * device.N based on the one-based position among configured devices. The
+ * optional Perceval extension
  * is accepted only for PCVL. No token belongs in this file. The profile file is
  * read as opaque text (maximum 16 MiB); the Perceval device validates its JSON
  * when the client session is initialized. Empty default URL/platform fields
@@ -60,6 +63,7 @@
  * Shutdown performs the same cleanup before finalizing/unloading libraries and
  * is idempotent. All handles become invalid when their session is freed or the
  * driver is shut down. Calls using driver state must be serialized by callers.
+ * The driver uses QDMI 1.4 Device libraries.
  */
 
 #pragma once
@@ -70,10 +74,9 @@ extern "C" {
 
 /**
  * @brief Initialize the QDMI driver.
- * @details This function must be called successfully before any other QDMI
- * function. It performs any necessary initialization of the driver so that a
- * client can allocate sessions (@ref QDMI_Session) and access devices (@ref
- * QDMI_Device).
+ * @details Optional explicit initialization of the example driver.
+ * QDMI_session_alloc also initializes it on first use. The Client ABI version
+ * query is available before initialization.
  * @return @ref QDMI_SUCCESS if the driver was initialized successfully.
  * @return @ref QDMI_ERROR_BADSTATE if the driver is already initialized.
  * @return @ref QDMI_ERROR_INVALIDARGUMENT for malformed configuration.

@@ -173,8 +173,8 @@ checks enabled it validates sparse probability mass and, for count/sample comman
 the histogram; a `probs` result must not invent histogram counts or shots.
 
 For `sample_count` with a one-qubit profile, enable `PCVL_EXPECT_STANDARD_RESULTS=1` and run CTest
-with `-V` to display the counts for `0` and `1`. See the
-[reproducible two-mode example](tutorial.fr.md#perceval-cloud-dual-rail-example).
+with `-V` to display the counts for `0` and `1`. The cloud section of the
+[French tutorial](tutorial.fr.md) contains a reproducible two-mode example.
 
 The test submits once and waits for the configured deadline. If a later error leaves the job
 potentially pending, cleanup makes one bounded cancellation attempt through the Client API before

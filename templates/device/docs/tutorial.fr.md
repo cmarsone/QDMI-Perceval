@@ -593,7 +593,7 @@ Pour préparer son propre cas, définir dans l’environnement :
 | `PCVL_CLOUD_TIMEOUT_SECONDS` | Facultatif : 1 à 3600, défaut 120 secondes |
 | `PCVL_EXPECT_STANDARD_RESULTS` | Facultatif : `1` pour exiger les conversions, avec profil |
 
-### Reproduire le test à un qubit {#perceval-cloud-dual-rail-example}
+### Reproduire le test à un qubit
 
 À la racine du dépôt, `experience.json` prépare un photon sur le premier rail et applique un
 séparateur équilibré. Le programme appelle `sample_count`, avec un plafond de 100 tirs et une
